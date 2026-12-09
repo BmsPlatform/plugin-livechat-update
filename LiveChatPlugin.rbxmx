@@ -1374,6 +1374,17 @@ function LiveChatConfig.save()
 		return false
 	end
 
+	-- Baca balik. Kalau storage menolak / memotong tulisan, setelan akan
+	-- hilang saat Studio dibuka lagi tanpa gejala apa pun, jadi diam-diam
+	-- gagal tidak boleh dibiarkan.
+	local okRead, back = pcall(function()
+		return plug:GetSetting(CONFIG_KEY)
+	end)
+	if not okRead or (type(payload) == "string" and back ~= payload) then
+		warn("[LiveChatPlugin] Config tersimpan tapi tidak terbaca balik (setelan bisa hilang).")
+		return false
+	end
+
 	return true
 end
 
@@ -3097,6 +3108,12 @@ local THEMES = {
 		sheenBias = 0,
 		mono = false,
 		onAccent = Color3.fromRGB(255, 255, 255),
+		-- Warna kartu pesan gaya retro: strip nama + gelembung bergaris.
+		bubble    = Color3.fromRGB(190, 185, 245),
+		strip     = Color3.fromRGB(220, 217, 255),
+		ink       = Color3.fromRGB(65, 59, 105),
+		inkEdge   = Color3.fromRGB(53, 48, 91),
+		cloud     = Color3.fromRGB(255, 255, 255),
 	},
 	dark = {
 		-- Dark mode sengaja monokrom: tidak ada biru / hijau / merah / emas.
@@ -3124,6 +3141,13 @@ local THEMES = {
 		-- Teks di atas permukaan accent (tombol Send). Accent dark mode
 		-- terang, jadi teksnya harus gelap, bukan putih.
 		onAccent = Color3.fromRGB(18, 18, 20),
+		-- Kartu pesan gaya retro tetap monokrom di mode gelap: strip lebih
+		-- terang dari gelembung, garis tepi abu, teks tetap terang.
+		bubble    = Color3.fromRGB(44, 44, 49),
+		strip     = Color3.fromRGB(72, 72, 79),
+		ink       = Color3.fromRGB(236, 236, 240),
+		inkEdge   = Color3.fromRGB(96, 96, 104),
+		cloud     = Color3.fromRGB(236, 236, 240),
 	},
 }
 
@@ -4380,6 +4404,51 @@ function ChatUI:buildOverlay()
 	self:liquid(settingsBtn, { base = C.control, radius = R.capsule, baseT = 0.45, rimT = 0.34 })
 	self.settingsButton = settingsBtn
 
+	-- Seret dock lewat header. Hanya header yang menjadi target klik, jadi
+	-- tombol Settings dan pill status tetap bisa ditekan.
+	header.Active = true
+	do
+		local dragging = false
+		local startPos = nil
+		local startInput = nil
+		header.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 then
+				dragging = true
+				startPos = root.Position
+				startInput = input.Position
+			end
+		end)
+		UserInputService.InputChanged:Connect(function(input)
+			if not dragging or input.UserInputType ~= Enum.UserInputType.MouseMovement then
+				return
+			end
+			local d = input.Position - startInput
+			root.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + d.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + d.Y
+			)
+			if self.shadowFrame then
+				self.shadowFrame.Position = UDim2.new(
+					root.Position.X.Scale,
+					root.Position.X.Offset + 2,
+					root.Position.Y.Scale,
+					root.Position.Y.Offset + 10
+				)
+			end
+		end)
+		UserInputService.InputEnded:Connect(function(input)
+			if input.UserInputType ~= Enum.UserInputType.MouseButton1 or not dragging then
+				return
+			end
+			dragging = false
+			local c = self.configModule.get()
+			c.overlayPosition = root.Position
+			self.configModule.save()
+		end)
+	end
+
 	local pill = Instance.new("Frame")
 	pill.Name = "StatusPill"
 	pill.AnchorPoint = Vector2.new(1, 0.5)
@@ -4598,11 +4667,11 @@ function ChatUI:buildOverlay()
 
 	-- Server ON/OFF ada di paling kiri: tombol ini yang menghidupkan dan
 	-- mematikan forwarder Node lewat launcher, tanpa buka Explorer.
-	local serverBtn = makeCtrl("ServerBtn", "SERVER", 0, 0.2, nil, 0.45)
-	local simBtn = makeCtrl("SimBtn", "Simulate", 0.2, 0.2, nil, 0.45)
-	local pollBtn = makeCtrl("PollBtn", "Polling", 0.4, 0.2, nil, 0.45)
-	local giftBtn = makeCtrl("GiftBtn", "Gift", 0.6, 0.2, C.gift, 0.58)
-	local clearBtn = makeCtrl("Clear", "Clear", 0.8, 0.2, C.danger, 0.58)
+	local serverBtn = makeCtrl("ServerBtn", "SERVER", 0, 0.2, nil, 0.42)
+	local simBtn = makeCtrl("SimBtn", "Simulate", 0.2, 0.2, nil, 0.42)
+	local pollBtn = makeCtrl("PollBtn", "Polling", 0.4, 0.2, nil, 0.42)
+	local giftBtn = makeCtrl("GiftBtn", "Gift", 0.6, 0.2, C.gift, 0.42)
+	local clearBtn = makeCtrl("Clear", "Clear", 0.8, 0.2, C.danger, 0.42)
 
 	self.serverButton = serverBtn
 	self.simButton = simBtn
@@ -5248,6 +5317,49 @@ function ChatUI:buildOverlay()
 	end)
 
 	-- ------------------------------------------------------------ sizing
+	-- Urutan gambar ditetapkan eksplisit. Tanpa ini, area pesan (dibuat
+	-- terakhir) menutupi blok bawah dan tombol Simulate / Polling / Gift /
+	-- Clear tidak bisa diklik karena kliknya ditangkap area pesan.
+	area.ZIndex = 1
+	top.ZIndex = 3
+	bottom.ZIndex = 3
+
+	-- Skala otomatis: kalau dock lebih besar dari viewport (layar kecil,
+	-- jendela Studio sempit, device emulation), seluruh panel diperkecil
+	-- proporsional supaya tidak ada yang terpotong.
+	local scale = Instance.new("UIScale")
+	scale.Name = "AutoFit"
+	scale.Scale = 1
+	scale.Parent = root
+	self.autoScale = scale
+
+	local function fitScale()
+		local cam = workspace.CurrentCamera
+		local vp = (cam and cam.ViewportSize) or Vector2.new(1280, 720)
+		local base = root.AbsoluteSize
+		if base.X <= 0 or base.Y <= 0 or scale.Scale <= 0 then
+			return
+		end
+		local px = base.X * scale.Scale
+		local py = base.Y * scale.Scale
+		local s = math.min(1, (vp.X - 28) / math.max(px, 1), (vp.Y - 28) / math.max(py, 1))
+		scale.Scale = math.clamp(s, 0.68, 1)
+		self:_layout()
+	end
+	self._fitScale = fitScale
+
+	local function watchCamera(cam)
+		if not cam then
+			return
+		end
+		cam:GetPropertyChangedSignal("ViewportSize"):Connect(fitScale)
+	end
+	watchCamera(workspace.CurrentCamera)
+	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+		watchCamera(workspace.CurrentCamera)
+		fitScale()
+	end)
+
 	root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 		self:_layout()
 	end)
@@ -5259,9 +5371,11 @@ function ChatUI:buildOverlay()
 	end)
 	task.defer(function()
 		self:_layout()
+		fitScale()
 	end)
 	task.delay(0.4, function()
 		self:_layout()
+		fitScale()
 	end)
 
 	return root
@@ -5765,15 +5879,65 @@ end
 
 -- ---------------------------------------------------------------- message card
 
+-- Awan kecil di sudut gelembung, dibentuk dari beberapa bulatan UI supaya
+-- tidak bergantung pada asset gambar.
+local function cardPuff(parent, w, h, x, y, z)
+	local p = Instance.new("Frame")
+	p.BorderSizePixel = 0
+	p.BackgroundColor3 = C.cloud
+	p.Size = UDim2.fromOffset(w, h)
+	p.Position = UDim2.fromOffset(x, y)
+	p.ZIndex = z
+	p.Parent = parent
+	corner(p, 20)
+	return p
+end
+
+local function cardCloud(parent)
+	local cloud = Instance.new("Frame")
+	cloud.Name = "Cloud"
+	cloud.BackgroundTransparency = 1
+	cloud.Size = UDim2.fromOffset(31, 17)
+	cloud.AnchorPoint = Vector2.new(1, 1)
+	-- Duduk di sudut kanan bawah kartu, di luar gelembung, jadi tidak pernah
+	-- menimpa teks pesan.
+	cloud.Position = UDim2.new(1, -6, 1, -5)
+	cloud.ZIndex = 20
+	cloud.Parent = parent
+	cardPuff(cloud, 15, 10, 1, 7, 20)
+	cardPuff(cloud, 13, 13, 8, 2, 21)
+	cardPuff(cloud, 13, 10, 16, 6, 20)
+	cardPuff(cloud, 22, 7, 4, 10, 22)
+end
+
+-- Hiasan kecil di luar kartu. Simbolnya ditulis sebagai escape byte supaya
+-- file ini tetap ASCII murni.
+local function cardDecoration(parent, symbol, size, pos, rotation, z)
+	local lbl = Instance.new("TextLabel")
+	lbl.Name = "Deco"
+	lbl.BackgroundTransparency = 1
+	lbl.Size = UDim2.fromOffset(size, size)
+	lbl.Position = pos
+	lbl.Font = Enum.Font.Code
+	lbl.TextSize = size
+	lbl.TextColor3 = C.cloud
+	lbl.TextTransparency = 0.15
+	lbl.TextXAlignment = Enum.TextXAlignment.Center
+	lbl.TextYAlignment = Enum.TextYAlignment.Center
+	lbl.Text = symbol
+	lbl.Rotation = rotation or 0
+	lbl.ZIndex = z or 30
+	lbl.Parent = parent
+	return lbl
+end
+
 function ChatUI:addMessage(data)
 	if not self.rootFrame then
 		self:buildOverlay()
 	end
 	local cfg = self.configModule.get()
-	local platformCfg = cfg.platforms and cfg.platforms[data.platformKey or tostring(data.platform or ""):lower()]
-	-- Dark mode monokrom: warna platform (TikTok cyan, manual biru) tidak
-	-- dipakai, semua nama pakai abu tema.
-	local accent = (not C.mono) and (platformCfg and platformCfg.color or C.accent) or C.text2
+	-- Warna platform (TikTok cyan, manual biru) tidak dipakai di kartu gaya
+	-- retro: strip nama tetap memakai palet tema supaya tidak ada hue liar.
 	local isGift = data.eventKind == "gift"
 
 	local card = Instance.new("Frame")
@@ -5783,83 +5947,116 @@ function ChatUI:addMessage(data)
 	card.LayoutOrder = self._order
 	self._order = self._order + 1
 	card.ClipsDescendants = false
+	card.BackgroundTransparency = 1
 	card.Parent = self.scrollFrame
-	self:liquid(card, {
-		base = isGift and C.giftCard or C.card,
-		top = isGift and C.giftCardTop or C.cardTop,
-		radius = R.row,
-		-- Solid: kartu pesan tidak lagi tembus pandang.
-		baseT = 0,
-		topT = 0,
-		bottomT = 0,
-		-- Rim abu tema, bukan putih.
-		rimColor = isGift and C.gift or C.text3,
-		rimT = 0.74,
-		sheen = false,
-	})
-
-	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 10)
-	pad.PaddingRight = UDim.new(0, 10)
-	pad.PaddingTop = UDim.new(0, 8)
-	pad.PaddingBottom = UDim.new(0, 8)
-	pad.Parent = card
 
 	local cardList = Instance.new("UIListLayout")
 	cardList.SortOrder = Enum.SortOrder.LayoutOrder
 	cardList.Padding = UDim.new(0, 3)
 	cardList.Parent = card
 
-	local topRow = Instance.new("Frame")
-	topRow.Name = "TopRow"
-	topRow.LayoutOrder = 1
-	topRow.Size = UDim2.new(1, 0, 0, 15)
-	topRow.BackgroundTransparency = 1
-	topRow.Parent = card
+	-- ---------------------------------------------------------- strip nama
+	local header = Instance.new("Frame")
+	header.Name = "Header"
+	header.LayoutOrder = 1
+	header.Size = UDim2.new(1, -22, 0, 19)
+	header.BackgroundColor3 = C.strip
+	header.BorderSizePixel = 0
+	header.ClipsDescendants = true
+	header.Parent = card
+	corner(header, 7)
+	local headerStroke = Instance.new("UIStroke")
+	headerStroke.Color = C.inkEdge
+	headerStroke.Thickness = 1.25
+	headerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	headerStroke.Parent = header
 
-	local topList = Instance.new("UIListLayout")
-	topList.FillDirection = Enum.FillDirection.Horizontal
-	topList.VerticalAlignment = Enum.VerticalAlignment.Center
-	topList.Padding = UDim.new(0, 5)
-	topList.SortOrder = Enum.SortOrder.LayoutOrder
-	topList.Parent = topRow
+	local headerPad = Instance.new("UIPadding")
+	headerPad.PaddingLeft = UDim.new(0, 8)
+	headerPad.PaddingRight = UDim.new(0, 6)
+	headerPad.Parent = header
+
+	local headerList = Instance.new("UIListLayout")
+	headerList.FillDirection = Enum.FillDirection.Horizontal
+	headerList.VerticalAlignment = Enum.VerticalAlignment.Center
+	headerList.SortOrder = Enum.SortOrder.LayoutOrder
+	headerList.Padding = UDim.new(0, 4)
+	headerList.Parent = header
 
 	local badges = {}
 	if cfg.showRoleBadges then
 		badges = self.badgeModule.getBadges(data.role, data.eventKind) or {}
 		for i, b in ipairs(badges) do
-			self.badgeModule.createBadgeFrame(topRow, b, i)
+			self.badgeModule.createBadgeFrame(header, b, i)
 		end
 	end
 
 	local nameLbl = Instance.new("TextLabel")
 	nameLbl.Name = "Username"
 	nameLbl.BackgroundTransparency = 1
-	nameLbl.Font = Enum.Font.GothamBold
-	nameLbl.TextSize = T.body
-	nameLbl.TextColor3 = accent
+	nameLbl.Font = Enum.Font.Code
+	nameLbl.TextSize = T.footnote
+	nameLbl.TextColor3 = C.ink
 	nameLbl.TextXAlignment = Enum.TextXAlignment.Left
 	nameLbl.Text = tostring(data.username or "?")
 	nameLbl.AutomaticSize = Enum.AutomaticSize.X
-	nameLbl.Size = UDim2.fromOffset(40, 15)
+	nameLbl.Size = UDim2.new(0, 0, 1, 0)
 	nameLbl.LayoutOrder = #badges + 1
-	nameLbl.Parent = topRow
+	nameLbl.ZIndex = 3
+	nameLbl.Parent = header
+
+	-- Lingkaran kontrol kecil di kanan strip, meniru jendela chat retro.
+	local dots = Instance.new("Frame")
+	dots.Name = "HeaderControls"
+	dots.BackgroundTransparency = 1
+	dots.AnchorPoint = Vector2.new(1, 0.5)
+	dots.Position = UDim2.new(1, 0, 0.5, 0)
+	dots.Size = UDim2.fromOffset(22, 19)
+	dots.ZIndex = 4
+	dots.Parent = header
+
+	local dotsList = Instance.new("UIListLayout")
+	dotsList.FillDirection = Enum.FillDirection.Horizontal
+	dotsList.HorizontalAlignment = Enum.HorizontalAlignment.Right
+	dotsList.VerticalAlignment = Enum.VerticalAlignment.Center
+	dotsList.Padding = UDim.new(0, 4)
+	dotsList.SortOrder = Enum.SortOrder.LayoutOrder
+	dotsList.Parent = dots
+
+	for i = 1, 2 do
+		local dot = Instance.new("Frame")
+		dot.Name = (i == 1) and "DotA" or "DotB"
+		dot.BackgroundColor3 = (i == 1) and C.ink or C.bubble
+		dot.BorderSizePixel = 0
+		dot.Size = UDim2.fromOffset(8, 8)
+		dot.LayoutOrder = i
+		dot.ZIndex = 5
+		dot.Parent = dots
+		corner(dot, 20)
+		local ds = Instance.new("UIStroke")
+		ds.Color = C.inkEdge
+		ds.Thickness = 1
+		ds.Parent = dot
+	end
 
 	local platText = tostring(data.platform or "")
 	if platText ~= "" then
 		local platLbl = Instance.new("TextLabel")
 		platLbl.Name = "Platform"
-		platLbl.BackgroundColor3 = accent
-		platLbl.BackgroundTransparency = 0.84
-		platLbl.Font = Enum.Font.Gotham
+		platLbl.BackgroundColor3 = C.bubble
+		platLbl.BorderSizePixel = 0
+		platLbl.Font = Enum.Font.Code
 		platLbl.TextSize = T.caption
-		platLbl.TextColor3 = C.text2
-		platLbl.TextXAlignment = Enum.TextXAlignment.Left
+		platLbl.TextColor3 = C.ink
+		platLbl.TextXAlignment = Enum.TextXAlignment.Center
+		platLbl.TextYAlignment = Enum.TextYAlignment.Center
 		platLbl.Text = platText
 		platLbl.AutomaticSize = Enum.AutomaticSize.X
-		platLbl.Size = UDim2.fromOffset(28, 14)
-		platLbl.LayoutOrder = #badges + 2
-		platLbl.Parent = topRow
+		platLbl.Size = UDim2.new(0, 0, 1, -4)
+		platLbl.AnchorPoint = Vector2.new(1, 0.5)
+		platLbl.Position = UDim2.new(1, -26, 0.5, 0)
+		platLbl.ZIndex = 4
+		platLbl.Parent = header
 		corner(platLbl, R.capsule)
 
 		local platPad = Instance.new("UIPadding")
@@ -5868,25 +6065,60 @@ function ChatUI:addMessage(data)
 		platPad.Parent = platLbl
 	end
 
+	-- ---------------------------------------------------------- gelembung
+	local bubble = Instance.new("Frame")
+	bubble.Name = "Bubble"
+	bubble.LayoutOrder = 2
+	bubble.Size = UDim2.new(1, -10, 0, 0)
+	bubble.AutomaticSize = Enum.AutomaticSize.Y
+	bubble.BackgroundColor3 = isGift and C.giftCard or C.bubble
+	bubble.BorderSizePixel = 0
+	bubble.ClipsDescendants = false
+	bubble.Parent = card
+	corner(bubble, 9)
+	local bubbleStroke = Instance.new("UIStroke")
+	bubbleStroke.Color = isGift and C.gift or C.inkEdge
+	bubbleStroke.Thickness = 1.5
+	bubbleStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	bubbleStroke.Transparency = isGift and 0 or 0.15
+	bubbleStroke.Parent = bubble
+
+	-- Padding kanan cukup untuk napas teks; awan sekarang di luar gelembung.
+	local bubblePad = Instance.new("UIPadding")
+	bubblePad.PaddingTop = UDim.new(0, 8)
+	bubblePad.PaddingBottom = UDim.new(0, 8)
+	bubblePad.PaddingLeft = UDim.new(0, 12)
+	bubblePad.PaddingRight = UDim.new(0, 16)
+	bubblePad.Parent = bubble
+
+	local bubbleList = Instance.new("UIListLayout")
+	bubbleList.SortOrder = Enum.SortOrder.LayoutOrder
+	bubbleList.Parent = bubble
+
 	local msgLbl = Instance.new("TextLabel")
 	msgLbl.Name = "Text"
-	msgLbl.LayoutOrder = 2
+	msgLbl.LayoutOrder = 1
 	msgLbl.Size = UDim2.new(1, 0, 0, 0)
 	msgLbl.AutomaticSize = Enum.AutomaticSize.Y
 	msgLbl.BackgroundTransparency = 1
-	msgLbl.Font = Enum.Font.Gotham
+	msgLbl.Font = Enum.Font.Code
 	msgLbl.TextSize = T.body
-	msgLbl.TextColor3 = isGift and C.giftInk or C.text
-	msgLbl.TextXAlignment = Enum.TextXAlignment.Left
-	msgLbl.TextYAlignment = Enum.TextYAlignment.Top
+	msgLbl.TextColor3 = isGift and C.giftInk or C.ink
+	msgLbl.TextXAlignment = Enum.TextXAlignment.Center
+	msgLbl.TextYAlignment = Enum.TextYAlignment.Center
 	msgLbl.TextWrapped = true
-	msgLbl.LineHeight = 1.15
+	msgLbl.LineHeight = 1.08
 	msgLbl.Text = tostring(data.message or "")
-	msgLbl.Parent = card
+	msgLbl.ZIndex = 5
+	msgLbl.Parent = bubble
 
-	-- UIGradient menimpa BackgroundTransparency pada Frame yang gradient-nya
-	-- aktif, jadi kartu langsung terlihat. Fade-out memakai UIStroke yang
-	-- Transparency-nya berupa angka dan bisa ditween.
+	cardCloud(card)
+
+	-- Hiasan di luar kartu. Simbol ditulis sebagai escape byte (ASCII murni).
+	cardDecoration(card, "\226\153\165", 11, UDim2.new(0, 1, 0, -7), -10, 30)
+	cardDecoration(card, "\226\156\166", 9, UDim2.new(0, 16, 1, -12), 8, 31)
+
+	local cardStrokeList = { headerStroke, bubbleStroke }
 
 	table.insert(self.messages, { frame = card, data = data, createdAt = os.time() })
 	if self.emptyLabel then
@@ -5909,15 +6141,19 @@ function ChatUI:addMessage(data)
 
 	task.delay(cfg.messageLifetime or 12, function()
 		if card and card.Parent then
-			-- NumberSequence tidak bisa ditween. Set langsung ke transparan,
-			-- lalu tween rim stroke (propertinya angka) supaya tetap halus.
+			-- Kartu bergaya retro tidak punya gradient di badannya, jadi
+			-- fade-out ditween lewat stroke strip dan gelembung.
+			for _, s in ipairs(cardStrokeList) do
+				if s and s.Parent then
+					TweenService:Create(s, TweenInfo.new(0.28), { Transparency = 1 }):Play()
+				end
+			end
+			TweenService:Create(header, TweenInfo.new(0.28), { BackgroundTransparency = 1 }):Play()
+			TweenService:Create(bubble, TweenInfo.new(0.28), { BackgroundTransparency = 1 }):Play()
+			TweenService:Create(msgLbl, TweenInfo.new(0.28), { TextTransparency = 1 }):Play()
 			local g = card:FindFirstChildOfClass("UIGradient")
 			if g then
 				g.Transparency = NumberSequence.new(1)
-			end
-			local s = card:FindFirstChildOfClass("UIStroke")
-			if s then
-				TweenService:Create(s, TweenInfo.new(0.28), { Transparency = 1 }):Play()
 			end
 			task.wait(0.32)
 			if card.Parent then
@@ -6052,6 +6288,11 @@ local THEMES = {
 		giftInk = Color3.fromRGB(132, 84, 8),
 		nameFactor = 0.60,
 		border = Color3.fromRGB(198, 203, 211),
+		-- Kartu gaya retro: strip nama lebih terang dari gelembung.
+		strip = Color3.fromRGB(220, 217, 255),
+		bubble = Color3.fromRGB(190, 185, 245),
+		inkEdge = Color3.fromRGB(53, 48, 91),
+		cloud = Color3.fromRGB(255, 255, 255),
 		sheenA = 0.55,
 		sheenB = 0.84,
 		innerStrokeT = 0.72,
@@ -6070,6 +6311,11 @@ local THEMES = {
 		giftInk = Color3.fromRGB(240, 240, 243),
 		nameFactor = 1.18,
 		border = Color3.fromRGB(72, 72, 78),
+		-- Versi gelap dari gaya retro: tetap monokrom, strip lebih terang.
+		strip = Color3.fromRGB(72, 72, 79),
+		bubble = Color3.fromRGB(44, 44, 49),
+		inkEdge = Color3.fromRGB(96, 96, 104),
+		cloud = Color3.fromRGB(236, 236, 240),
 		sheenA = 0.62,
 		sheenB = 0.86,
 		innerStrokeT = 0.74,
@@ -6358,10 +6604,22 @@ function ChatWorld:_buildCard(gui, data, canvasW, canvasH)
 	local header = Instance.new("Frame")
 	header.Name = "Header"
 	header.Size = UDim2.new(1, 0, 0, HEADER_H)
-	header.BackgroundTransparency = 1
+	header.BackgroundColor3 = PAL.strip
+	header.BorderSizePixel = 0
 	header.ClipsDescendants = true
 	header.ZIndex = 3
 	header.Parent = card
+	addCorner(header, 8)
+	local headerStroke = Instance.new("UIStroke")
+	headerStroke.Color = PAL.inkEdge
+	headerStroke.Thickness = 1.5
+	headerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	headerStroke.Parent = header
+
+	local headerPad = Instance.new("UIPadding")
+	headerPad.PaddingLeft = UDim.new(0, 8)
+	headerPad.PaddingRight = UDim.new(0, 8)
+	headerPad.Parent = header
 
 	local headerLayout = Instance.new("UIListLayout")
 	headerLayout.FillDirection = Enum.FillDirection.Horizontal
@@ -6510,20 +6768,74 @@ function ChatWorld:_buildCard(gui, data, canvasW, canvasH)
 		platLbl.Parent = header
 	end
 
+	-- Gelembung pesan: kartu gaya retro punya strip nama di atas dan
+	-- gelembung bergaris di bawahnya, bukan teks bebas di dalam kartu.
+	local bubble = Instance.new("Frame")
+	bubble.Name = "Bubble"
+	bubble.Position = UDim2.fromOffset(0, HEADER_H + 4)
+	bubble.Size = UDim2.new(1, 0, 1, -(HEADER_H + 4))
+	bubble.BackgroundColor3 = PAL.bubble
+	bubble.BorderSizePixel = 0
+	bubble.ClipsDescendants = false
+	bubble.ZIndex = 2
+	bubble.Parent = card
+	addCorner(bubble, 10)
+	local bubbleStroke = Instance.new("UIStroke")
+	bubbleStroke.Color = PAL.inkEdge
+	bubbleStroke.Thickness = 1.5
+	bubbleStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	bubbleStroke.Transparency = 0.15
+	bubbleStroke.Parent = bubble
+
+	local bubblePad = Instance.new("UIPadding")
+	bubblePad.PaddingTop = UDim.new(0, 8)
+	bubblePad.PaddingBottom = UDim.new(0, 8)
+	bubblePad.PaddingLeft = UDim.new(0, 12)
+	bubblePad.PaddingRight = UDim.new(0, 16)
+	bubblePad.Parent = bubble
+
+	-- Awan kecil di sudut kanan bawah kartu, di luar gelembung.
+	local cloud = Instance.new("Frame")
+	cloud.Name = "Cloud"
+	cloud.BackgroundTransparency = 1
+	cloud.AnchorPoint = Vector2.new(1, 1)
+	cloud.Position = UDim2.new(1, -8, 1, -6)
+	cloud.Size = UDim2.fromOffset(31, 17)
+	cloud.ZIndex = 20
+	cloud.Parent = card
+	do
+		local puffs = {
+			{ 15, 10, 1, 7, 20 },
+			{ 13, 13, 8, 2, 21 },
+			{ 13, 10, 16, 6, 20 },
+			{ 22, 7, 4, 10, 22 },
+		}
+		for _, p in ipairs(puffs) do
+			local puff = Instance.new("Frame")
+			puff.BackgroundColor3 = PAL.cloud
+			puff.BorderSizePixel = 0
+			puff.Size = UDim2.fromOffset(p[1], p[2])
+			puff.Position = UDim2.fromOffset(p[3], p[4])
+			puff.ZIndex = p[5]
+			puff.Parent = cloud
+			addCorner(puff, 20)
+		end
+	end
+
 	local msgLbl = Instance.new("TextLabel")
 	msgLbl.Name = "Message"
-	msgLbl.Position = UDim2.fromOffset(0, HEADER_H + 5)
-	msgLbl.Size = UDim2.new(1, 0, 1, -(HEADER_H + 5))
+	msgLbl.Position = UDim2.fromOffset(0, 0)
+	msgLbl.Size = UDim2.fromScale(1, 1)
 	msgLbl.BackgroundTransparency = 1
-	msgLbl.Font = Enum.Font.Gotham
+	msgLbl.Font = Enum.Font.Code
 	msgLbl.TextSize = TEXT_SIZE
-	msgLbl.TextXAlignment = Enum.TextXAlignment.Left
-	msgLbl.TextYAlignment = Enum.TextYAlignment.Top
+	msgLbl.TextXAlignment = Enum.TextXAlignment.Center
+	msgLbl.TextYAlignment = Enum.TextYAlignment.Center
 	msgLbl.TextWrapped = true
 	msgLbl.RichText = false
 	msgLbl.Text = tostring(data.message or "")
-	msgLbl.ZIndex = 3
-	msgLbl.Parent = card
+	msgLbl.ZIndex = 5
+	msgLbl.Parent = bubble
 
 	-- Gambar gift. Kartu gift memakai jalur yang sama dengan kartu chat, jadi
 	-- gambar ikut mengecil saat kamera menjauh. Tanpa image id, kotaknya
@@ -6535,12 +6847,12 @@ function ChatWorld:_buildCard(gui, data, canvasW, canvasH)
 	if isGift and type(giftInfo) == "table" then
 		art = Instance.new("Frame")
 		art.Name = "GiftArt"
-		art.Position = UDim2.fromOffset(0, HEADER_H + 5)
+		art.Position = UDim2.fromOffset(0, 0)
 		art.Size = UDim2.fromOffset(GIFT_ART, GIFT_ART)
 		art.BackgroundColor3 = PAL.giftGlassTop
 		art.BorderSizePixel = 0
-		art.ZIndex = 3
-		art.Parent = card
+		art.ZIndex = 5
+		art.Parent = bubble
 		addCorner(art, 10)
 
 		local url = imageUrl(giftInfo.imageId)
@@ -6569,8 +6881,8 @@ function ChatWorld:_buildCard(gui, data, canvasW, canvasH)
 		end
 
 		-- Teks digeser ke kanan gambar, bukan ditumpuk di atasnya.
-		msgLbl.Position = UDim2.fromOffset(GIFT_ART + GIFT_ART_GAP, HEADER_H + 5)
-		msgLbl.Size = UDim2.new(1, -(GIFT_ART + GIFT_ART_GAP), 1, -(HEADER_H + 5))
+		msgLbl.Position = UDim2.fromOffset(GIFT_ART + GIFT_ART_GAP, 0)
+		msgLbl.Size = UDim2.new(1, -(GIFT_ART + GIFT_ART_GAP), 1, 0)
 	end
 
 	-- Semua warna tema dikumpulkan di satu tempat: dipakai saat kartu lahir,
@@ -6578,20 +6890,29 @@ function ChatWorld:_buildCard(gui, data, canvasW, canvasH)
 	-- hidup, jadi ganti tema tidak meninggalkan kartu berwarna lama.
 	local function paintTheme()
 		local pal = PAL
-		card.BackgroundColor3 = isGift and pal.giftGlass or pal.glass
-		grad.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, isGift and pal.giftGlassTop or pal.glassTop),
-			ColorSequenceKeypoint.new(0.45, isGift and pal.giftGlass or pal.glass),
-			ColorSequenceKeypoint.new(1, pal.glassBottom),
-		})
+		-- Kartu retro: badannya transparan, warnanya ada di strip dan
+		-- gelembung, jadi tidak ada lapisan kaca yang menutupi teks.
+		card.BackgroundColor3 = isGift and pal.giftGlass or pal.bubble
+		card.BackgroundTransparency = 1
+		grad.Transparency = NumberSequence.new(1)
 		-- Tidak ada kilau, tidak ada hairline putih, tidak ada halo.
 		sheen.BackgroundTransparency = 1
 		sheenGrad.Transparency = NumberSequence.new(1)
 		innerStroke.Transparency = 1
 		glow.BackgroundTransparency = 1
 		glow.Visible = false
-		stroke.Color = pal.border
-		stroke.Transparency = 0
+		stroke.Color = pal.inkEdge
+		stroke.Transparency = 1
+		header.BackgroundColor3 = pal.strip
+		headerStroke.Color = pal.inkEdge
+		avatar.BackgroundColor3 = pal.bubble
+		bubble.BackgroundColor3 = isGift and pal.giftGlass or pal.bubble
+		bubbleStroke.Color = isGift and pal.giftInk or pal.inkEdge
+		for _, puff in ipairs(cloud:GetChildren()) do
+			if puff:IsA("Frame") then
+				puff.BackgroundColor3 = pal.cloud
+			end
+		end
 		msgLbl.TextColor3 = isGift and pal.giftInk or pal.ink
 		if art then
 			art.BackgroundColor3 = pal.giftGlassTop
@@ -6600,7 +6921,7 @@ function ChatWorld:_buildCard(gui, data, canvasW, canvasH)
 			end
 		end
 		if platLbl then
-			platLbl.TextColor3 = pal.inkSoft
+			platLbl.TextColor3 = pal.ink
 		end
 
 		if pal.mono then
@@ -6651,8 +6972,8 @@ function ChatWorld:spawnMessage(data)
 	-- Lebar header: nama + chip + foto profil (AVATAR + jarak 6) + padding.
 	local headerW = (#dispName * (NAME_SIZE * 0.58)) + 115 + 24
 	local canvasW = math.clamp(math.max(textW + PAD_X * 2, headerW), 220, MAX_TEXT_W + PAD_X * 2)
-	local lines = math.max(1, math.ceil((#text * CHAR_W) / (canvasW - PAD_X * 2)))
-	local canvasH = PAD_Y * 2 + HEADER_H + 4 + lines * LINE_H
+	local lines = math.max(1, math.ceil((#text * CHAR_W) / (canvasW - PAD_X * 2 - 16)))
+	local canvasH = PAD_Y * 2 + HEADER_H + 4 + lines * LINE_H + 4
 
 	-- Kartu gift butuh kotak gambar di samping teks, jadi ukuran kanvasnya
 	-- boleh ditentukan pemanggil. Kartu chat biasa tetap pakai hitungan di atas.
@@ -7208,7 +7529,7 @@ local ChatPlay = {}
 
 ChatPlay.SCRIPT_NAME = "LiveChatPlayBubbles"
 ChatPlay.LEGACY_NAME = "LiveChatPlayBubbles"
-ChatPlay.VERSION = 5
+ChatPlay.VERSION = 6
 
 -- Sumber Script yang dipasang ke ServerScriptService.
 -- Dijalankan di sesi Play sebagai server, jadi boleh memanggil HttpService.
