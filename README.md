@@ -2,7 +2,7 @@
 
 Chat TikTok Live tampil langsung di Roblox Studio, lewat panel plugin.
 
-**Versi terbaru: 1.3.6**
+**Versi terbaru: 1.3.7**
 
 ## Unduh
 
