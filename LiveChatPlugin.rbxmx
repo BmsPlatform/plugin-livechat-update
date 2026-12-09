@@ -495,11 +495,8 @@ ui.onChannelSubmit = function(platformKey, value)
 	print(("[LiveChatPlugin] %s -> %s (%s)"):format(platformKey, trimmed, tostring(res.status)))
 end
 
-if ui.refreshButton then
-	ui.refreshButton.MouseButton1Click:Connect(function()
-		reloadChannels(true)
-	end)
-end
+-- Koneksi tombol refresh dipasang di wireDock(), supaya ikut terpasang ulang
+-- setiap panel dibangun ulang setelah ganti tema.
 
 -- ============================================================
 -- Server ON/OFF dari dock
@@ -696,18 +693,30 @@ dockGui:GetPropertyChangedSignal("Enabled"):Connect(function()
 	toggleButton:SetActive(dockGui.Enabled)
 end)
 
--- Manual input pakai Username dari dock
-if ui.usernameBox then
-	ui.usernameBox.FocusLost:Connect(function()
-		local name = LiveChatConfig.setManualUsername(ui.usernameBox.Text)
-		ui.usernameBox.Text = name
-	end)
-end
+-- ============================================================
+-- Sambungan tombol dock.
+-- Semua koneksi ke instance GUI dipasang di sini, bukan langsung di badan
+-- skrip. Alasannya: ganti tema memanggil ChatUI:rebuild() yang menghancurkan
+-- panel lama dan membuat instance tombol baru. Koneksi yang dipasang sekali
+-- saat boot akan menempel di instance yang sudah dibuang, jadi tombol di layar
+-- tidak bereaksi apa-apa. wireDock() dipanggil ulang lewat ui.onRebuilt
+-- setiap kali panel dibangun ulang.
+-- ============================================================
+local function wireDock()
+	-- Manual input pakai Username dari dock
+	if ui.usernameBox then
+		ui.usernameBox.FocusLost:Connect(function()
+			local name = LiveChatConfig.setManualUsername(ui.usernameBox.Text)
+			ui.usernameBox.Text = name
+		end)
+	end
 
-if ui.inputBox and ui.sendButton then
-	ui.sendButton.MouseButton1Click:Connect(function()
-		local text = ui.inputBox.Text
-		if text and text ~= "" then
+	if ui.inputBox and ui.sendButton then
+		local function submit()
+			local text = ui.inputBox.Text
+			if not text or text == "" then
+				return
+			end
 			local username = LiveChatConfig.get().manualUsername or "Viewer"
 			if ui.usernameBox then
 				username = LiveChatConfig.setManualUsername(ui.usernameBox.Text)
@@ -719,81 +728,96 @@ if ui.inputBox and ui.sendButton then
 			end
 			ui.inputBox.Text = ""
 		end
-	end)
 
-	ui.inputBox.FocusLost:Connect(function(enterPressed)
-		if enterPressed then
-			local text = ui.inputBox.Text
-			if text and text ~= "" then
-				local username = LiveChatConfig.get().manualUsername or "Viewer"
-				if ui.usernameBox then
-					username = LiveChatConfig.setManualUsername(ui.usernameBox.Text)
-					ui.usernameBox.Text = username
-				end
-				ingest:addMessage(username, text, "Manual", "viewer", { bypassPlatform = true })
-				ui.inputBox.Text = ""
+		ui.sendButton.MouseButton1Click:Connect(submit)
+		ui.inputBox.FocusLost:Connect(function(enterPressed)
+			if enterPressed then
+				submit()
 			end
-		end
-	end)
-end
+		end)
+	end
 
--- Tombol Simulate / Polling / Clear
-if ui.simButton then
-	ui.simButton.MouseButton1Click:Connect(function()
-		if isSimulating then
-			ingest:stopSimulate()
-			ui.simButton.Text = "Simulate"
-			isSimulating = false
-			setStatus(false)
-			print("[LiveChatPlugin] Simulate berhenti")
-		else
-			ingest:startSimulate(2.5)
-			ui.simButton.Text = "Stop Sim"
-			isSimulating = true
-			setStatus(true)
-			print("[LiveChatPlugin] Simulate jalan - untuk testing UI")
-		end
-	end)
-end
+	-- Tombol Simulate / Polling / Gift / Clear
+	if ui.simButton then
+		ui.simButton.MouseButton1Click:Connect(function()
+			if isSimulating then
+				ingest:stopSimulate()
+				ui.simButton.Text = "Simulate"
+				isSimulating = false
+				setStatus(false)
+				print("[LiveChatPlugin] Simulate berhenti")
+			else
+				ingest:startSimulate(2.5)
+				ui.simButton.Text = "Stop Sim"
+				isSimulating = true
+				setStatus(true)
+				print("[LiveChatPlugin] Simulate jalan - untuk testing UI")
+			end
+		end)
+	end
 
-if ui.pollButton then
-	ui.pollButton.MouseButton1Click:Connect(function()
+	if ui.pollButton then
+		ui.pollButton.MouseButton1Click:Connect(function()
+			if isPolling then
+				ingest:stopPolling()
+				ui.pollButton.Text = "Polling"
+				isPolling = false
+				setStatus(false)
+				print("[LiveChatPlugin] Polling berhenti")
+			else
+				ingest:startPolling(cfg.pollInterval or 2)
+				ui.pollButton.Text = "Stop Poll"
+				isPolling = true
+				setStatus(true)
+				print("[LiveChatPlugin] Polling jalan - pastikan server forwarder hidup di wsUrl")
+			end
+		end)
+		-- Teks tombol mengikuti state yang sedang berjalan, supaya setelah
+		-- rebuild tombol tidak menampilkan label yang salah.
 		if isPolling then
-			ingest:stopPolling()
-			ui.pollButton.Text = "Polling"
-			isPolling = false
-			setStatus(false)
-			print("[LiveChatPlugin] Polling berhenti")
-		else
-			ingest:startPolling(cfg.pollInterval or 2)
 			ui.pollButton.Text = "Stop Poll"
-			isPolling = true
-			setStatus(true)
-			print("[LiveChatPlugin] Polling jalan - pastikan server forwarder hidup di wsUrl")
 		end
-	end)
+	end
+
+	if ui.giftButton then
+		ui.giftButton.MouseButton1Click:Connect(function()
+			-- Gift nyata dari katalog: id 5655 = Rose (1 koin). Efek dan suara
+			-- yang dipakai adalah pengaturan gift itu di tab GIFTs Control.
+			ingest:addMessage("GiftTester", "mengirim Rose x5", "TikTok", "viewer", {
+				eventKind = "gift",
+				giftId = 5655,
+				giftName = "Rose",
+				giftCount = 5,
+			})
+			print("[LiveChatPlugin] Gift simulasi dikirim (Rose x5)")
+		end)
+	end
+
+	if ui.clearButton then
+		ui.clearButton.MouseButton1Click:Connect(function()
+			ui:clearAll()
+			world:clearAll()
+			print("[LiveChatPlugin] Chat dibersihkan")
+		end)
+	end
+
+	if ui.refreshButton and not ui.refreshButton:GetAttribute("Wired") then
+		ui.refreshButton:SetAttribute("Wired", true)
+		ui.refreshButton.MouseButton1Click:Connect(function()
+			reloadChannels(true)
+		end)
+	end
+
+	-- Server state ikut dipulihkan, karena panel baru lahir dengan state awal.
+	ui:setServerState(ui.serverState or "off", ui.serverDetail)
 end
 
-if ui.giftButton then
-	ui.giftButton.MouseButton1Click:Connect(function()
-		-- Gift nyata dari katalog: id 5655 = Rose (1 koin). Efek dan suara
-		-- yang dipakai adalah pengaturan gift itu di tab GIFTs Control.
-		ingest:addMessage("GiftTester", "mengirim Rose x5", "TikTok", "viewer", {
-			eventKind = "gift",
-			giftId = 5655,
-			giftName = "Rose",
-			giftCount = 5,
-		})
-		print("[LiveChatPlugin] Gift simulasi dikirim (Rose x5)")
-	end)
-end
+wireDock()
 
-if ui.clearButton then
-	ui.clearButton.MouseButton1Click:Connect(function()
-		ui:clearAll()
-		world:clearAll()
-		print("[LiveChatPlugin] Chat dibersihkan")
-	end)
+-- Dipanggil ChatUI setelah rebuild (ganti tema): pasang ulang semua koneksi
+-- ke instance tombol yang baru.
+ui.onRebuilt = function()
+	wireDock()
 end
 
 -- Overlay in-game saat Play Solo: ScreenGui ke PlayerGui
@@ -3058,12 +3082,17 @@ ChatUI.__index = ChatUI
 -- ---------------------------------------------------------------- tokens
 
 -- Radius konsentris: makin dalam, makin kecil. Angka mengikuti grid 4 px.
+-- Claymorphism butuh sudut jauh lebih membulat daripada kaca, jadi R.clay
+-- dipakai untuk semua permukaan utama.
 local R = {
 	window = 26,
 	card = 18,
 	row = 14,
 	control = 12,
 	capsule = 99,
+	clay = 18,
+	clayBig = 24,
+	claySm = 12,
 }
 
 -- Satu ramp teks saja, tidak ada ukuran liar di tengah layout.
@@ -3109,11 +3138,20 @@ local THEMES = {
 		mono = false,
 		onAccent = Color3.fromRGB(255, 255, 255),
 		-- Warna kartu pesan gaya retro: strip nama + gelembung bergaris.
-		bubble    = Color3.fromRGB(190, 185, 245),
-		strip     = Color3.fromRGB(220, 217, 255),
-		ink       = Color3.fromRGB(65, 59, 105),
-		inkEdge   = Color3.fromRGB(53, 48, 91),
+		-- Netral slate, bukan ungu: strip lebih terang dari gelembung, garis
+		-- tepi abu-biru gelap, teks tinta gelap. Satu-satunya warna di dock
+		-- adalah aksen biru, jadi kartu pesan tetap kalem.
+		bubble    = Color3.fromRGB(224, 230, 238),
+		strip     = Color3.fromRGB(240, 244, 249),
+		ink       = Color3.fromRGB(38, 46, 58),
+		inkEdge   = Color3.fromRGB(146, 158, 174),
 		cloud     = Color3.fromRGB(255, 255, 255),
+		-- Claymorphism: permukaan liat terang, bayangan jatuh abu-biru lembut,
+		-- highlight putih di tepi atas.
+		clay      = Color3.fromRGB(236, 240, 247),
+		clayTop   = Color3.fromRGB(250, 252, 255),
+		clayHi    = Color3.fromRGB(255, 255, 255),
+		clayShadow = Color3.fromRGB(150, 163, 186),
 	},
 	dark = {
 		-- Dark mode sengaja monokrom: tidak ada biru / hijau / merah / emas.
@@ -3148,6 +3186,13 @@ local THEMES = {
 		ink       = Color3.fromRGB(236, 236, 240),
 		inkEdge   = Color3.fromRGB(96, 96, 104),
 		cloud     = Color3.fromRGB(236, 236, 240),
+		-- Claymorphism versi gelap: tetap monokrom, tanpa satu pun hue.
+		-- Permukaan sedikit lebih terang dari latar supaya tetap "timbul",
+		-- bayangan jatuh nyaris hitam, highlight abu terang di tepi atas.
+		clay      = Color3.fromRGB(38, 38, 41),
+		clayTop   = Color3.fromRGB(50, 50, 54),
+		clayHi    = Color3.fromRGB(120, 120, 126),
+		clayShadow = Color3.fromRGB(8, 8, 10),
 	},
 }
 
@@ -3176,7 +3221,23 @@ local PLACEHOLDER = {
 	tiktok = "username TikTok yang sedang LIVE",
 }
 
--- ---------------------------------------------------------------- primitives
+-- Gambar gift bawaan, dipakai kalau gift belum punya imageId sendiri di tab
+-- GIFTs Control. Satu ikon netral lebih baik daripada kotak huruf pertama.
+local DEFAULT_GIFT_IMAGE = 11818627075
+
+-- ---------------------------------------------------------------- claymorphism
+--
+-- Gaya Claymorphism: permukaan terlihat seperti tanah liat yang ditekan.
+-- Ciri yang dipakai di sini:
+--   1) sudut sangat membulat (radius besar, konsentris)
+--   2) bayangan LUAR lembut di bawah (drop) + bayangan DALAM terang di atas
+--      (highlight) - inilah yang membuat benda terlihat "kenyal"
+--   3) tanpa garis tepi keras: tepi dibentuk oleh bayangan, bukan stroke
+--   4) isi sedikit lebih terang dari latar, gradien tipis atas->bawah
+--
+-- Roblox tidak punya box-shadow ber-blur, jadi bayangan luar ditiru dengan
+-- beberapa lapis UIStroke ber-transparansi tinggi yang di-offset ke bawah,
+-- dan highlight dalam dengan satu UIStroke terang di tepi atas.
 
 local function corner(parent, radius)
 	local c = Instance.new("UICorner")
@@ -3185,110 +3246,140 @@ local function corner(parent, radius)
 	return c
 end
 
--- Permukaan kaca putih dengan tiga lapis efek:
--- 1) isi kaca: gradien putih susu -> abu muda, transparansi naik ke bawah
--- 2) specular: kilau diagonal yang menyapu permukaan (bukan blur asli)
--- 3) rim: stroke putih tebal di tepi atas + hairline graphite di bawah
--- Elemen berteks tidak dapat specular/isi: UIGradient ikut mewarnai huruf.
--- Container yang punya UIListLayout harus pakai sheen = false supaya frame
--- kilau tidak ikut diatur oleh layout.
-function ChatUI:liquid(gui, opts)
+-- Bayangan luar gaya clay, dibuat dari SATU UIStroke bergradien: gelap di
+-- bawah, hilang di atas. Tidak ada Frame tambahan, jadi aman untuk elemen
+-- yang punya UIListLayout (frame bayangan akan ikut ditata sebagai baris dan
+-- merusak layout - itu bug "sisi kiri tertimpa" pada kartu pesan).
+local function clayDrop(gui, color, strength)
+	local sh = gui:FindFirstChild("ClayShadow")
+	if not sh then
+		sh = Instance.new("UIStroke")
+		sh.Name = "ClayShadow"
+		sh.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		sh.Parent = gui
+	end
+	sh.Color = color
+	sh.Thickness = 3
+	sh.Transparency = math.clamp(0.55 + (strength or 0), 0, 1)
+	local g = sh:FindFirstChildOfClass("UIGradient")
+	if not g then
+		g = Instance.new("UIGradient")
+		g.Parent = sh
+	end
+	-- 90deg = atas ke bawah: tepi atas hampir hilang, tepi bawah paling gelap.
+	g.Rotation = 90
+	g.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.96),
+		NumberSequenceKeypoint.new(0.55, 0.80),
+		NumberSequenceKeypoint.new(1, 0.42),
+	})
+end
+
+-- Terapkan seluruh bahasa Claymorphism ke satu elemen. Semua warna diambil
+-- dari palet C, jadi tema terang/gelap tetap berlaku tanpa kode terpisah.
+function ChatUI:clay(gui, opts)
 	opts = opts or {}
-	local base = opts.base or C.dim
-	local top = opts.top or C.dimTop
-	local baseT = opts.baseT or 0.20
-	local topT = opts.topT or 0.06
-	local bottomT = opts.bottomT or 0.34
-	local rimT = opts.rimT or 0.34
+	local radius = opts.radius or R.clay
+	local base = opts.base or C.clay
+	local top = opts.top or C.clayTop
+	local press = opts.press == true
 
 	gui.BackgroundColor3 = base
-	gui.BackgroundTransparency = baseT
+	-- Clay hampir pekat: bukan kaca transparan, tapi permukaan padat lembut.
+	gui.BackgroundTransparency = opts.baseT or 0.02
 	gui.BorderSizePixel = 0
-	corner(gui, opts.radius or R.card)
+	gui:SetAttribute("ClayRadius", radius)
 
+	-- UICorner diganti supaya radius selalu konsisten dengan bayangan.
+	local oldCorner = gui:FindFirstChildOfClass("UICorner")
+	if oldCorner then
+		oldCorner.CornerRadius = UDim.new(0, radius)
+	else
+		corner(gui, radius)
+	end
+
+	-- Isi: gradien lembut dari terang di atas ke sedikit lebih gelap di bawah.
+	-- Ini yang memberi kesan permukaan melengkung, bukan bidang datar.
 	local isText = gui:IsA("TextLabel") or gui:IsA("TextButton") or gui:IsA("TextBox")
 	if not isText then
-		local g = Instance.new("UIGradient")
+		local g = gui:FindFirstChildOfClass("UIGradient")
+		if not g then
+			g = Instance.new("UIGradient")
+			g.Parent = gui
+		end
 		g.Rotation = 90
 		g.Color = ColorSequence.new({
 			ColorSequenceKeypoint.new(0, top),
-			ColorSequenceKeypoint.new(0.38, base),
-			ColorSequenceKeypoint.new(0.72, base),
-			ColorSequenceKeypoint.new(1, C.dim),
+			ColorSequenceKeypoint.new(0.55, base),
+			ColorSequenceKeypoint.new(1, base),
 		})
 		g.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, topT),
-			NumberSequenceKeypoint.new(0.38, baseT),
-			NumberSequenceKeypoint.new(0.72, baseT + 0.05),
-			NumberSequenceKeypoint.new(1, bottomT),
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(1, 0.06),
 		})
-		g.Parent = gui
-
-		if opts.sheen ~= false then
-			local strength = tonumber(opts.sheen) or 0.65
-			local glint = math.clamp(0.58 - strength * 0.48 + (C.sheenBias or 0), 0.05, 0.94)
-			local off = tonumber(opts.sheenOffset) or 0
-			local sheen = Instance.new("Frame")
-			sheen.Name = "LiquidSheen"
-			-- sheenOffset membatalkan UIPadding induk supaya kilau menyentuh
-			-- tepi panel, bukan berhenti 14 px di dalam (kelihatan ada garis).
-			sheen.Position = UDim2.fromOffset(-off, -off)
-			sheen.Size = UDim2.new(1, off * 2, 1, off * 2)
-			sheen.BackgroundColor3 = C.white
-			sheen.BackgroundTransparency = 0
-			sheen.BorderSizePixel = 0
-			sheen.Active = false
-			sheen.Parent = gui
-			corner(sheen, opts.radius or R.card)
-
-			local sg = Instance.new("UIGradient")
-			sg.Rotation = opts.sheenRotation or 315
-			sg.Color = ColorSequence.new(C.white, C.white)
-			sg.Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, glint),
-				NumberSequenceKeypoint.new(0.30, math.clamp(glint + 0.34, 0, 1)),
-				NumberSequenceKeypoint.new(0.58, 1),
-				NumberSequenceKeypoint.new(1, 1),
-			})
-			sg.Parent = sheen
-		end
 	end
 
-	local s = Instance.new("UIStroke")
-	s.Color = opts.rimColor or C.white
-	s.Thickness = opts.rimThickness or 1.35
-	s.Transparency = rimT
-	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	s.Parent = gui
-
-	local rg = Instance.new("UIGradient")
-	rg.Rotation = 90
-	rg.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, math.max(rimT - 0.26, 0.04)),
-		NumberSequenceKeypoint.new(0.42, rimT),
-		NumberSequenceKeypoint.new(1, math.min(rimT + 0.34, 1)),
-	})
-	rg.Parent = s
-
-	if not isText and opts.innerRim ~= false then
-		local hs = Instance.new("UIStroke")
-		hs.Color = C.text3
-		hs.Thickness = 1
-		hs.Transparency = 0.88
-		hs.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		hs.Parent = gui
-
+	-- Highlight dalam di tepi atas: satu stroke terang tipis. Inilah yang
+	-- membuat clay terlihat "timbul" dan bukan sekadar kotak berwarna.
+	local hi = gui:FindFirstChild("ClayHighlight")
+	if not hi then
+		hi = Instance.new("UIStroke")
+		hi.Name = "ClayHighlight"
+		hi.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		hi.Parent = gui
 		local hg = Instance.new("UIGradient")
 		hg.Rotation = 90
 		hg.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1),
-			NumberSequenceKeypoint.new(0.62, 0.94),
-			NumberSequenceKeypoint.new(1, 0.72),
+			NumberSequenceKeypoint.new(0, 0.15),
+			NumberSequenceKeypoint.new(0.42, 0.85),
+			NumberSequenceKeypoint.new(1, 1),
 		})
-		hg.Parent = hs
+		hg.Parent = hi
+	end
+	hi.Color = C.clayHi
+	hi.Thickness = opts.hiThickness or 2
+	hi.Transparency = press and 0.72 or (opts.hiT or 0.30)
+
+	-- Bayangan luar, dilewati kalau elemen ini menempel di tepi (mis. root).
+	if opts.drop ~= false then
+		clayDrop(gui, C.clayShadow, opts.shadowT or 0)
 	end
 
 	return gui
+end
+
+-- Permukaan gaya Claymorphism.
+--
+-- Dulu fungsi ini menggambar kaca (gradien + kilau diagonal + rim putih).
+-- Sekarang seluruh dock memakai clay: badan pekat lembut, gradien tipis
+-- atas->bawah, highlight terang di tepi atas, dan bayangan jatuh berlapis di
+-- bawah. Nama liquid() dipertahankan supaya 27 pemanggil tidak perlu diubah,
+-- dan opsi lama (base/top/baseT/rimT/radius) tetap dihormati.
+--
+-- opts yang masih dipakai:
+--   base, top     warna isi dan warna tepi atas
+--   baseT         transparansi isi (clay hampir pekat: 0.02)
+--   radius        radius sudut
+--   sheen=false   tidak dipakai lagi (kilau kaca sudah dihapus)
+--   drop=false    matikan bayangan jatuh (untuk elemen yang menempel tepi)
+--   press=true    keadaan tertekan: highlight diredupkan
+function ChatUI:liquid(gui, opts)
+	opts = opts or {}
+	-- Catatan: baseT dari gaya kaca (0.26-0.42) diabaikan. Clay harus pekat
+	-- supaya kesan tanah liatnya keluar; permukaan tembus malah terlihat
+	-- seperti kaca tua yang pucat. Semua call-site lama tetap jalan tanpa
+	-- diubah karena nilainya ditimpa di sini.
+	return self:clay(gui, {
+		radius = opts.radius or R.clay,
+		base = opts.base or C.clay,
+		top = opts.top or C.clayTop,
+		baseT = 0.02,
+		hiT = opts.rimT or 0.30,
+		hiThickness = opts.rimThickness or 2,
+		press = opts.press == true,
+		drop = opts.drop,
+		shadowT = opts.shadowT,
+	})
 end
 
 function ChatUI:_label(parent, text, size, color, bold, pos, dim)
@@ -3341,6 +3432,10 @@ function ChatUI.new(configModule, badgeModule, pluginRef)
 	-- berubah, supaya kartu 3D ikut berganti warna.
 	self.themeName = nil
 	self.onThemeChange = nil
+	-- Dipanggil SETELAH panel dibangun ulang (rebuild). Rebuild membuat
+	-- instance tombol baru, jadi semua koneksi dari luar (plugin) harus
+	-- dipasang lagi. Tanpa ini tombol jadi mati setelah ganti tema.
+	self.onRebuilt = nil
 	-- Tombol Server ON/OFF: callback ke launcher, plus state tampilan.
 	self.onServerToggle = nil
 	self.serverState = "off"
@@ -4259,8 +4354,8 @@ function ChatUI:_layout()
 	if not root or not self.topBlock or not self.bottomBlock or not self.messageArea then
 		return
 	end
-	local pad = 14
-	local gap = 8
+	local pad = 12
+	local gap = 10
 	local topH = self.topBlock.AbsoluteSize.Y
 	local botH = self.bottomBlock.AbsoluteSize.Y
 	local avail = root.AbsoluteSize.Y - pad * 2 - topH - botH - gap * 2
@@ -4329,24 +4424,27 @@ function ChatUI:buildOverlay()
 		base = C.dim,
 		top = C.dimTop,
 		radius = R.window,
-		baseT = 0.26,
-		topT = 0.08,
-		bottomT = 0.40,
-		rimT = 0.28,
+		baseT = 0.02,
+		rimT = 0.30,
 		rimThickness = 1.4,
-		sheen = 0.62,
-		sheenOffset = 14,
 	})
 	self.rootFrame = root
 
 	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 14)
-	pad.PaddingRight = UDim.new(0, 14)
-	pad.PaddingTop = UDim.new(0, 14)
-	pad.PaddingBottom = UDim.new(0, 14)
+	pad.PaddingLeft = UDim.new(0, 12)
+	pad.PaddingRight = UDim.new(0, 12)
+	pad.PaddingTop = UDim.new(0, 12)
+	pad.PaddingBottom = UDim.new(0, 12)
 	pad.Parent = root
 
 	-- ------------------------------------------------------------ top block
+	-- Tata letak baru. Blok atas cuma berisi DUA kartu:
+	--   HeaderCard   - titik status + judul + status + tombol SET
+	--   ChannelsCard - chip platform
+	-- Slider jarak, label petunjuk, dan nama pengguna tidak lagi menumpuk di
+	-- sini; slider pindah ke Settings, nama pengguna pindah ke kartu penulis
+	-- di bawah. Yang selalu terlihat jadi ringkas dan tidak ada teks kecil
+	-- menggantung di antara dua kartu.
 	local top = Instance.new("Frame")
 	top.Name = "TopBlock"
 	top.BackgroundTransparency = 1
@@ -4360,13 +4458,19 @@ function ChatUI:buildOverlay()
 	topList.Padding = UDim.new(0, 8)
 	topList.Parent = top
 
-	-- header ------------------------------------------------------------
+	-- header card -------------------------------------------------------
 	local header = Instance.new("Frame")
-	header.Name = "Header"
+	header.Name = "HeaderCard"
 	header.LayoutOrder = 1
-	header.Size = UDim2.new(1, 0, 0, 34)
-	header.BackgroundTransparency = 1
+	header.Size = UDim2.new(1, 0, 0, 48)
 	header.Parent = top
+	self:liquid(header, {
+		base = C.card,
+		top = C.cardTop,
+		radius = R.clay,
+		baseT = 0.02,
+		rimT = 0.38,
+	})
 
 	local title = self:_label(
 		header,
@@ -4374,34 +4478,38 @@ function ChatUI:buildOverlay()
 		T.title,
 		C.text,
 		true,
-		UDim2.new(0, 0, 0, 0),
-		UDim2.new(0, 116, 0, 19)
+		UDim2.new(0, 30, 0, 8),
+		UDim2.new(1, -104, 0, 18)
 	)
-	title.TextYAlignment = Enum.TextYAlignment.Top
+	title.TextYAlignment = Enum.TextYAlignment.Center
 
-	local credit = self:_label(
+	-- Baris status di bawah judul. Dulu status adalah pill terpisah di kanan
+	-- judul; sekarang menempel di bawah titik status supaya satu blok mata
+	-- membaca judul -> keadaan -> tombol.
+	local statusText = self:_label(
 		header,
-		"by BMS STUDIO",
+		"IDLE",
 		T.caption,
-		C.text3,
-		false,
-		UDim2.new(0, 0, 0, 19),
-		UDim2.new(0, 116, 0, 15)
+		C.text2,
+		true,
+		UDim2.new(0, 30, 0, 26),
+		UDim2.new(1, -104, 0, 14)
 	)
-	credit.TextYAlignment = Enum.TextYAlignment.Center
+	statusText.TextYAlignment = Enum.TextYAlignment.Center
+	self.statusText = statusText
 
 	local settingsBtn = Instance.new("TextButton")
 	settingsBtn.Name = "SettingsBtn"
 	settingsBtn.AnchorPoint = Vector2.new(1, 0.5)
-	settingsBtn.Position = UDim2.new(1, 0, 0.5, 0)
-	settingsBtn.Size = UDim2.fromOffset(62, 24)
+	settingsBtn.Position = UDim2.new(1, -12, 0.5, 0)
+	settingsBtn.Size = UDim2.fromOffset(56, 26)
 	settingsBtn.Font = Enum.Font.GothamBold
 	settingsBtn.TextSize = T.caption
 	settingsBtn.TextColor3 = C.text2
-	settingsBtn.Text = "Settings"
+	settingsBtn.Text = "SET"
 	settingsBtn.AutoButtonColor = false
 	settingsBtn.Parent = header
-	self:liquid(settingsBtn, { base = C.control, radius = R.capsule, baseT = 0.45, rimT = 0.34 })
+	self:liquid(settingsBtn, { base = C.control, radius = R.claySm, baseT = 0.02, rimT = 0.34 })
 	self.settingsButton = settingsBtn
 
 	-- Seret dock lewat header. Hanya header yang menjadi target klik, jadi
@@ -4449,38 +4557,16 @@ function ChatUI:buildOverlay()
 		end)
 	end
 
-	local pill = Instance.new("Frame")
-	pill.Name = "StatusPill"
-	pill.AnchorPoint = Vector2.new(1, 0.5)
-	pill.Position = UDim2.new(1, -68, 0.5, 0)
-	pill.Size = UDim2.fromOffset(64, 24)
-	pill.Parent = header
-	self:liquid(pill, { base = C.control, radius = R.capsule, baseT = 0.45, rimT = 0.34 })
-
 	local dot = Instance.new("Frame")
-	dot.Name = "Dot"
+	dot.Name = "StatusDot"
 	dot.AnchorPoint = Vector2.new(0, 0.5)
-	dot.Position = UDim2.new(0, 9, 0.5, 0)
-	dot.Size = UDim2.fromOffset(7, 7)
+	dot.Position = UDim2.new(0, 14, 0, 17)
+	dot.Size = UDim2.fromOffset(8, 8)
 	dot.BackgroundColor3 = C.text3
 	dot.BorderSizePixel = 0
-	dot.Parent = pill
+	dot.Parent = header
 	corner(dot, R.capsule)
-
-	local pillText = Instance.new("TextLabel")
-	pillText.Name = "Text"
-	pillText.BackgroundTransparency = 1
-	pillText.Position = UDim2.new(0, 21, 0, 0)
-	pillText.Size = UDim2.new(1, -25, 1, 0)
-	pillText.Font = Enum.Font.GothamBold
-	pillText.TextSize = T.caption
-	pillText.TextColor3 = C.text2
-	pillText.TextXAlignment = Enum.TextXAlignment.Left
-	pillText.Text = "IDLE"
-	pillText.Parent = pill
-
 	self.statusDot = dot
-	self.statusText = pillText
 
 	-- channels ----------------------------------------------------------
 	local channelsCard = Instance.new("Frame")
@@ -4492,12 +4578,9 @@ function ChatUI:buildOverlay()
 	self:liquid(channelsCard, {
 		base = C.card,
 		top = C.cardTop,
-		radius = R.card,
-		baseT = 0.26,
-		topT = 0.08,
-		bottomT = 0.38,
+		radius = R.clay,
+		baseT = 0.02,
 		rimT = 0.34,
-		sheen = false,
 	})
 
 	local cPad = Instance.new("UIPadding")
@@ -4516,65 +4599,6 @@ function ChatUI:buildOverlay()
 		self:_makeChannelRow(channelsCard, platform, i)
 	end
 
-	-- hint --------------------------------------------------------------
-	local hint = self:_label(
-		top,
-		"Ketuk TikTok, isi username, Enter.",
-		T.caption,
-		C.text3,
-		false,
-		UDim2.new(0, 0, 0, 0),
-		UDim2.new(1, 0, 0, 14)
-	)
-	hint.LayoutOrder = 3
-	hint.TextXAlignment = Enum.TextXAlignment.Left
-	hint.TextWrapped = false
-	hint.TextTruncate = Enum.TextTruncate.AtEnd
-
-	-- slider ------------------------------------------------------------
-	local slider = self:_makeDistanceSlider(top)
-	slider.LayoutOrder = 4
-
-	-- username ----------------------------------------------------------
-	local userRow = Instance.new("Frame")
-	userRow.Name = "UsernameRow"
-	userRow.LayoutOrder = 5
-	userRow.Size = UDim2.new(1, 0, 0, 30)
-	userRow.BackgroundTransparency = 1
-	userRow.Parent = top
-
-	self:_label(
-		userRow,
-		"Nama kamu",
-		T.caption,
-		C.text3,
-		false,
-		UDim2.new(0, 2, 0, 0),
-		UDim2.new(0, 74, 1, 0)
-	)
-
-	local usernameBox = Instance.new("TextBox")
-	usernameBox.Name = "UsernameInput"
-	usernameBox.Position = UDim2.new(0, 78, 0, 0)
-	usernameBox.Size = UDim2.new(1, -78, 1, 0)
-	usernameBox.Font = Enum.Font.Gotham
-	usernameBox.TextSize = T.callout
-	usernameBox.TextColor3 = C.text
-	usernameBox.PlaceholderText = "nama untuk pesan manual"
-	usernameBox.PlaceholderColor3 = C.text3
-	usernameBox.Text = cfg.manualUsername or "Viewer"
-	usernameBox.ClearTextOnFocus = false
-	usernameBox.TextXAlignment = Enum.TextXAlignment.Left
-	usernameBox.Parent = userRow
-	self:liquid(usernameBox, { base = C.control, radius = R.capsule, baseT = 0.52, rimT = 0.34 })
-
-	local uPad = Instance.new("UIPadding")
-	uPad.PaddingLeft = UDim.new(0, 11)
-	uPad.PaddingRight = UDim.new(0, 11)
-	uPad.Parent = usernameBox
-	self:_fitBox(usernameBox, 32, T.callout, 9)
-	self.usernameBox = usernameBox
-
 	-- ------------------------------------------------------------ bottom block
 	local bottom = Instance.new("Frame")
 	bottom.Name = "BottomBlock"
@@ -4591,12 +4615,84 @@ function ChatUI:buildOverlay()
 	botList.Padding = UDim.new(0, 8)
 	botList.Parent = bottom
 
+	-- ------------------------------------------------------------ composer
+	-- Kartu penulis: nama pengguna + kolom tulis + tombol kirim, semuanya di
+	-- dalam SATU permukaan clay. Dulu nama pengguna menggantung di blok atas
+	-- sebagai baris lepas; sekarang menyatu dengan tempat ia dipakai.
+	local composer = Instance.new("Frame")
+	composer.Name = "ComposerCard"
+	composer.LayoutOrder = 1
+	composer.Size = UDim2.new(1, 0, 0, 0)
+	composer.AutomaticSize = Enum.AutomaticSize.Y
+	composer.Parent = bottom
+	self:liquid(composer, {
+		base = C.card,
+		top = C.cardTop,
+		radius = R.clay,
+		baseT = 0.02,
+		rimT = 0.34,
+	})
+
+	local compPad = Instance.new("UIPadding")
+	compPad.PaddingLeft = UDim.new(0, 10)
+	compPad.PaddingRight = UDim.new(0, 10)
+	compPad.PaddingTop = UDim.new(0, 8)
+	compPad.PaddingBottom = UDim.new(0, 10)
+	compPad.Parent = composer
+
+	local compList = Instance.new("UIListLayout")
+	compList.SortOrder = Enum.SortOrder.LayoutOrder
+	compList.Padding = UDim.new(0, 8)
+	compList.Parent = composer
+
+	-- baris nama -------------------------------------------------------
+	local userRow = Instance.new("Frame")
+	userRow.Name = "UsernameRow"
+	userRow.LayoutOrder = 1
+	userRow.Size = UDim2.new(1, 0, 0, 24)
+	userRow.BackgroundTransparency = 1
+	userRow.Parent = composer
+
+	local userCap = self:_label(
+		userRow,
+		"SEBAGAI",
+		T.caption,
+		C.text3,
+		false,
+		UDim2.new(0, 2, 0, 0),
+		UDim2.new(0, 56, 1, 0)
+	)
+	userCap.TextYAlignment = Enum.TextYAlignment.Center
+
+	local usernameBox = Instance.new("TextBox")
+	usernameBox.Name = "UsernameInput"
+	usernameBox.Position = UDim2.new(0, 58, 0, 0)
+	usernameBox.Size = UDim2.new(1, -58, 1, 0)
+	usernameBox.Font = Enum.Font.GothamMedium
+	usernameBox.TextSize = T.caption
+	usernameBox.TextColor3 = C.text
+	usernameBox.PlaceholderText = "nama untuk pesan manual"
+	usernameBox.PlaceholderColor3 = C.text3
+	usernameBox.Text = cfg.manualUsername or "Viewer"
+	usernameBox.ClearTextOnFocus = false
+	usernameBox.TextXAlignment = Enum.TextXAlignment.Left
+	usernameBox.Parent = userRow
+	self:liquid(usernameBox, { base = C.control, radius = R.claySm, baseT = 0.02, rimT = 0.34 })
+
+	local uPad = Instance.new("UIPadding")
+	uPad.PaddingLeft = UDim.new(0, 9)
+	uPad.PaddingRight = UDim.new(0, 9)
+	uPad.Parent = usernameBox
+	self:_fitBox(usernameBox, 24, T.caption, 8)
+	self.usernameBox = usernameBox
+
+	-- baris tulis ------------------------------------------------------
 	local inputBar = Instance.new("Frame")
 	inputBar.Name = "InputBar"
-	inputBar.LayoutOrder = 1
-	inputBar.Size = UDim2.new(1, 0, 0, 30)
+	inputBar.LayoutOrder = 2
+	inputBar.Size = UDim2.new(1, 0, 0, 32)
 	inputBar.BackgroundTransparency = 1
-	inputBar.Parent = bottom
+	inputBar.Parent = composer
 
 	local inputBox = Instance.new("TextBox")
 	inputBox.Name = "ManualInput"
@@ -4610,20 +4706,20 @@ function ChatUI:buildOverlay()
 	inputBox.ClearTextOnFocus = false
 	inputBox.TextXAlignment = Enum.TextXAlignment.Left
 	inputBox.Parent = inputBar
-	self:liquid(inputBox, { base = C.control, radius = R.capsule, baseT = 0.50, rimT = 0.34 })
+	self:liquid(inputBox, { base = C.control, radius = R.claySm, baseT = 0.02, rimT = 0.34 })
 
 	local iPad = Instance.new("UIPadding")
-	iPad.PaddingLeft = UDim.new(0, 11)
-	iPad.PaddingRight = UDim.new(0, 11)
+	iPad.PaddingLeft = UDim.new(0, 10)
+	iPad.PaddingRight = UDim.new(0, 10)
 	iPad.Parent = inputBox
-	self:_fitBox(inputBox, 200, T.callout, 9)
+	self:_fitBox(inputBox, 200, T.callout, 8)
 	self.inputBox = inputBox
 
 	local sendBtn = Instance.new("TextButton")
 	sendBtn.Name = "SendBtn"
 	sendBtn.AnchorPoint = Vector2.new(1, 0)
 	sendBtn.Position = UDim2.new(1, 0, 0, 0)
-	sendBtn.Size = UDim2.fromOffset(60, 30)
+	sendBtn.Size = UDim2.fromOffset(62, 32)
 	sendBtn.Font = Enum.Font.GothamBold
 	sendBtn.TextSize = T.caption
 	sendBtn.TextColor3 = C.onAccent or C.white
@@ -4632,46 +4728,74 @@ function ChatUI:buildOverlay()
 	sendBtn.Parent = inputBar
 	self:liquid(sendBtn, {
 		base = C.accent,
-		radius = R.capsule,
-		baseT = 0.15,
+		radius = R.claySm,
+		baseT = 0.06,
 		rimT = 0.38,
 	})
 	self.sendButton = sendBtn
 
-	local controls = Instance.new("Frame")
-	controls.Name = "Controls"
-	controls.LayoutOrder = 2
-	controls.Size = UDim2.new(1, 0, 0, 26)
-	controls.BackgroundTransparency = 1
-	controls.Parent = bottom
+	-- ------------------------------------------------------------ toolbar
+	-- Satu baris tombol saja. Lebar tiap tombol dihitung dari lebar nyata
+	-- toolbar (`AbsoluteSize.X`), karena UIListLayout horizontal mengabaikan
+	-- ukuran berskala - itu sebabnya tombol versi lama meluber keluar kartu.
+	local toolbar = Instance.new("Frame")
+	toolbar.Name = "Toolbar"
+	toolbar.LayoutOrder = 2
+	toolbar.Size = UDim2.new(1, 0, 0, 32)
+	toolbar.BackgroundTransparency = 1
+	toolbar.Parent = bottom
 
-	local function makeCtrl(name, text, x, width, base, transparency)
+	local tbList = Instance.new("UIListLayout")
+	tbList.FillDirection = Enum.FillDirection.Horizontal
+	tbList.SortOrder = Enum.SortOrder.LayoutOrder
+	tbList.Padding = UDim.new(0, 6)
+	tbList.Parent = toolbar
+
+	local function makeCtrl(name, text, order, base)
 		local b = Instance.new("TextButton")
 		b.Name = name
-		b.Position = UDim2.new(x, 0, 0, 0)
-		b.Size = UDim2.new(width, -4, 1, 0)
+		b.LayoutOrder = order
+		b.Size = UDim2.new(0, 60, 1, 0)
 		b.Font = Enum.Font.GothamBold
 		b.TextSize = T.caption
-		b.TextColor3 = C.text2
+		b.TextColor3 = C.text
 		b.Text = text
 		b.AutoButtonColor = false
-		b.Parent = controls
+		b.TextTruncate = Enum.TextTruncate.AtEnd
+		b.Parent = toolbar
 		self:liquid(b, {
 			base = base or C.control,
-			radius = R.capsule,
-			baseT = transparency or 0.42,
+			radius = R.claySm,
+			baseT = 0.02,
 			rimT = 0.34,
 		})
 		return b
 	end
 
-	-- Server ON/OFF ada di paling kiri: tombol ini yang menghidupkan dan
-	-- mematikan forwarder Node lewat launcher, tanpa buka Explorer.
-	local serverBtn = makeCtrl("ServerBtn", "SERVER", 0, 0.2, nil, 0.42)
-	local simBtn = makeCtrl("SimBtn", "Simulate", 0.2, 0.2, nil, 0.42)
-	local pollBtn = makeCtrl("PollBtn", "Polling", 0.4, 0.2, nil, 0.42)
-	local giftBtn = makeCtrl("GiftBtn", "Gift", 0.6, 0.2, C.gift, 0.42)
-	local clearBtn = makeCtrl("Clear", "Clear", 0.8, 0.2, C.danger, 0.42)
+	local serverBtn = makeCtrl("ServerBtn", "SERVER", 1, nil)
+	local simBtn = makeCtrl("SimBtn", "Simulate", 2, nil)
+	local pollBtn = makeCtrl("PollBtn", "Polling", 3, nil)
+	local giftBtn = makeCtrl("GiftBtn", "Gift", 4, C.gift)
+	local clearBtn = makeCtrl("Clear", "Clear", 5, C.danger)
+
+	-- Server paling lebar: paling sering dipakai, dan labelnya panjang.
+	local tbBtns = { serverBtn, simBtn, pollBtn, giftBtn, clearBtn }
+	local tbWeights = { 1.4, 1, 1, 0.82, 0.82 }
+	local function fitToolbar()
+		local avail = toolbar.AbsoluteSize.X - 24 -- 4 celah x 6 px
+		if avail <= 40 then
+			return
+		end
+		local total = 0
+		for _, w in ipairs(tbWeights) do
+			total = total + w
+		end
+		for i, b in ipairs(tbBtns) do
+			b.Size = UDim2.new(0, math.floor(avail * tbWeights[i] / total), 1, 0)
+		end
+	end
+	fitToolbar()
+	toolbar:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitToolbar)
 
 	self.serverButton = serverBtn
 	self.simButton = simBtn
@@ -4698,19 +4822,16 @@ function ChatUI:buildOverlay()
 	self:liquid(area, {
 		base = C.card,
 		top = C.cardTop,
-		radius = R.card,
-		baseT = 0.30,
-		topT = 0.10,
-		bottomT = 0.42,
-		rimT = 0.36,
-		sheen = 0.42,
+		radius = R.clay,
+		baseT = 0.02,
+		rimT = 0.34,
 	})
 	self.messageArea = area
 
 	local scroll = Instance.new("ScrollingFrame")
 	scroll.Name = "Messages"
-	scroll.Size = UDim2.new(1, -12, 1, -12)
-	scroll.Position = UDim2.new(0, 6, 0, 6)
+	scroll.Size = UDim2.new(1, -20, 1, -20)
+	scroll.Position = UDim2.new(0, 10, 0, 10)
 	scroll.BackgroundTransparency = 1
 	scroll.BorderSizePixel = 0
 	scroll.ScrollBarThickness = 2
@@ -4742,7 +4863,7 @@ function ChatUI:buildOverlay()
 	empty.TextSize = T.callout
 	empty.TextColor3 = C.text3
 	empty.TextWrapped = true
-	empty.Text = "Belum ada pesan.\nIsi username TikTok di atas.\nAtau ketik manual di bawah."
+	empty.Text = "Belum ada pesan.\nIsi username TikTok di kolom bawah.\nAtau ketik manual di kolom pesan."
 	empty.Parent = area
 	self.emptyLabel = empty
 
@@ -4978,12 +5099,18 @@ function ChatUI:buildOverlay()
 	end)
 	self:_makeSettingRow(generalPage, 3, "Role Badges", "showRoleBadges")
 
+	-- Jarak kartu chat 3D ke kamera. Slider ini dulu menempel di dock dan
+	-- memakan ruang pesan; sekarang hidup di Settings, tepat di bawah
+	-- pengaturan yang berhubungan dengan kartu dunia.
+	local distSlider = self:_makeDistanceSlider(generalPage)
+	distSlider.LayoutOrder = 4
+
 	-- Posisi kartu 3D. Kartu tetap objek dunia. Mode tepi menjaga tengah
 	-- layar bersih; mode TENGAH memakai tata letak tengah seperti versi awal.
 	-- Semua mode memakai penempatan anti-tumpang berdasarkan ukuran kartu.
 	local sideRow = Instance.new("Frame")
 	sideRow.Name = "ChatSide"
-	sideRow.LayoutOrder = 4
+	sideRow.LayoutOrder = 5
 	sideRow.Size = UDim2.new(1, 0, 0, 30)
 	sideRow.BackgroundTransparency = 1
 	sideRow.Parent = generalPage
@@ -5040,7 +5167,7 @@ function ChatUI:buildOverlay()
 
 	local urlLabel = Instance.new("TextLabel")
 	urlLabel.Name = "ServerUrl"
-	urlLabel.LayoutOrder = 5
+	urlLabel.LayoutOrder = 6
 	urlLabel.Size = UDim2.new(1, 0, 0, 13)
 	urlLabel.BackgroundTransparency = 1
 	urlLabel.Font = Enum.Font.Code
@@ -5052,7 +5179,7 @@ function ChatUI:buildOverlay()
 
 	local refreshBtn = Instance.new("TextButton")
 	refreshBtn.Name = "RefreshChannels"
-	refreshBtn.LayoutOrder = 6
+	refreshBtn.LayoutOrder = 7
 	refreshBtn.Size = UDim2.new(1, 0, 0, 28)
 	refreshBtn.Font = Enum.Font.GothamBold
 	refreshBtn.TextSize = T.caption
@@ -5066,7 +5193,7 @@ function ChatUI:buildOverlay()
 	-- Tema. Toggle membangun ulang panel dengan palet baru, jadi perubahan
 	-- kelihatan seketika tanpa restart Studio. task.defer dipakai supaya
 	-- tombol yang sedang diklik tidak dibuang di tengah handler-nya.
-	self:_makeSettingRow(generalPage, 7, "Dark Mode", "darkMode", function(v)
+	self:_makeSettingRow(generalPage, 8, "Dark Mode", "darkMode", function(v)
 		task.defer(function()
 			self:setTheme(v and "dark" or "white")
 		end)
@@ -5075,7 +5202,7 @@ function ChatUI:buildOverlay()
 	-- Bubble chat di sekitar karakter saat Play. Plugin tidak bisa menggambar
 	-- di sesi Play, jadi Script server dipasang ke ServerScriptService dan
 	-- setelannya dikirim sebagai attribute (tersimpan otomatis di config).
-	self:_makeSettingRow(generalPage, 8, "Notif di sekitar karakter (Play)", "playBubbles", function(v)
+	self:_makeSettingRow(generalPage, 9, "Notif di sekitar karakter (Play)", "playBubbles", function(v)
 		if self.onPlayBubblesChange then
 			pcall(self.onPlayBubblesChange, v)
 		end
@@ -5083,7 +5210,7 @@ function ChatUI:buildOverlay()
 
 	local playBtn = Instance.new("TextButton")
 	playBtn.Name = "SyncPlayBubbles"
-	playBtn.LayoutOrder = 9
+	playBtn.LayoutOrder = 10
 	playBtn.Size = UDim2.new(1, 0, 0, 28)
 	playBtn.Font = Enum.Font.GothamBold
 	playBtn.TextSize = T.caption
@@ -5095,7 +5222,7 @@ function ChatUI:buildOverlay()
 
 	local playStatus = Instance.new("TextLabel")
 	playStatus.Name = "PlayBubblesStatus"
-	playStatus.LayoutOrder = 10
+	playStatus.LayoutOrder = 11
 	playStatus.Size = UDim2.new(1, 0, 0, 26)
 	playStatus.BackgroundTransparency = 1
 	playStatus.Font = Enum.Font.Gotham
@@ -5108,8 +5235,8 @@ function ChatUI:buildOverlay()
 
 	-- Server ON/OFF dari Settings, bukan cuma dari header dock. Butuh mode
 	-- kontrol forwarder hidup di port 8099 (INSTALL-AUTOSTART.bat sekali).
-	self:_makeServerRow(generalPage, 11, "Server forwarder (nyalakan dari sini)")
-	self:_makeUpdateRow(generalPage, 12, "Update server forwarder")
+	self:_makeServerRow(generalPage, 12, "Server forwarder (nyalakan dari sini)")
+	self:_makeUpdateRow(generalPage, 13, "Update server forwarder")
 
 	local function paintPlay()
 		if self.playBubblesStatus then
@@ -5132,7 +5259,7 @@ function ChatUI:buildOverlay()
 
 	local creditLbl = Instance.new("TextLabel")
 	creditLbl.Name = "Credit"
-	creditLbl.LayoutOrder = 11
+	creditLbl.LayoutOrder = 12
 	creditLbl.Size = UDim2.new(1, 0, 0, 28)
 	creditLbl.BackgroundTransparency = 1
 	creditLbl.Font = Enum.Font.Gotham
@@ -5145,7 +5272,7 @@ function ChatUI:buildOverlay()
 
 	local saveLbl = Instance.new("TextLabel")
 	saveLbl.Name = "SaveInfo"
-	saveLbl.LayoutOrder = 12
+	saveLbl.LayoutOrder = 13
 	saveLbl.Size = UDim2.new(1, 0, 0, 26)
 	saveLbl.BackgroundTransparency = 1
 	saveLbl.Font = Enum.Font.Gotham
@@ -5163,7 +5290,7 @@ function ChatUI:buildOverlay()
 	-- dan mengosongkan id = menghapus foto nama itu.
 	local avatarTitle = Instance.new("TextLabel")
 	avatarTitle.Name = "AvatarTitle"
-	avatarTitle.LayoutOrder = 13
+	avatarTitle.LayoutOrder = 14
 	avatarTitle.Size = UDim2.new(1, 0, 0, 22)
 	avatarTitle.BackgroundTransparency = 1
 	avatarTitle.Font = Enum.Font.GothamBold
@@ -5175,7 +5302,7 @@ function ChatUI:buildOverlay()
 
 	local avatarRow = Instance.new("Frame")
 	avatarRow.Name = "AvatarRow"
-	avatarRow.LayoutOrder = 14
+	avatarRow.LayoutOrder = 15
 	avatarRow.Size = UDim2.new(1, 0, 0, 28)
 	avatarRow.BackgroundTransparency = 1
 	avatarRow.Parent = generalPage
@@ -5221,7 +5348,7 @@ function ChatUI:buildOverlay()
 
 	local avatarStatus = Instance.new("TextLabel")
 	avatarStatus.Name = "AvatarStatus"
-	avatarStatus.LayoutOrder = 15
+	avatarStatus.LayoutOrder = 16
 	avatarStatus.Size = UDim2.new(1, 0, 0, 40)
 	avatarStatus.BackgroundTransparency = 1
 	avatarStatus.Font = Enum.Font.Gotham
@@ -5472,6 +5599,18 @@ function ChatUI:rebuild()
 	end
 	self._rebuilding = true
 
+	-- Simpan nilai input yang sedang diketik SEBELUM panel dibuang, supaya
+	-- teks tidak hilang saat ganti tema. config.manualUsername hanya terisi
+	-- saat FocusLost, jadi ketikan yang belum di-enter harus diselamatkan.
+	local pendingUser = nil
+	if self.usernameBox and self.usernameBox.Text ~= "" then
+		pendingUser = self.usernameBox.Text
+	end
+	local pendingInput = nil
+	if self.inputBox and self.inputBox.Text ~= "" then
+		pendingInput = self.inputBox.Text
+	end
+
 	local parent = self.rootFrame.Parent
 	local wasVisible = self.rootFrame.Visible
 	local settingsOpen = self.settingsOpen
@@ -5623,6 +5762,25 @@ function ChatUI:rebuild()
 
 	for _, data in ipairs(snapshot) do
 		self:addMessage(data)
+	end
+
+	-- Pulihkan ketikan yang belum di-enter. FocusLost tidak sempat jalan saat
+	-- panel dibuang, jadi tanpa ini isi kotak username kembali ke default.
+	if pendingUser and self.usernameBox then
+		self.usernameBox.Text = pendingUser
+	end
+	if pendingInput and self.inputBox then
+		self.inputBox.Text = pendingInput
+	end
+
+	-- Beri tahu plugin bahwa instance tombol sudah diganti, supaya semua
+	-- koneksi (kirim, simulate, polling, gift, clear, refresh, username)
+	-- dipasang ulang. Tanpa ini tombol mati setelah ganti tema.
+	if type(self.onRebuilt) == "function" then
+		local ok, err = pcall(self.onRebuilt, root)
+		if not ok then
+			warn("[LiveChatPlugin] onRebuilt gagal: " .. tostring(err))
+		end
 	end
 
 	self._rebuilding = false
@@ -5818,6 +5976,11 @@ function ChatUI:showGiftBanner(gift)
 	)
 
 	local imageId = tonumber(gift.imageId)
+	-- Kalau gift belum punya imageId di GIFTs Control, pakai ikon gift bawaan
+	-- supaya banner tidak pernah kosong atau cuma menampilkan satu huruf.
+	if not (imageId and imageId > 0) then
+		imageId = DEFAULT_GIFT_IMAGE
+	end
 	if imageId and imageId > 0 then
 		self._bannerImg.Image = "rbxassetid://" .. tostring(math.floor(imageId))
 		self._bannerImg.Visible = true
@@ -5879,58 +6042,6 @@ end
 
 -- ---------------------------------------------------------------- message card
 
--- Awan kecil di sudut gelembung, dibentuk dari beberapa bulatan UI supaya
--- tidak bergantung pada asset gambar.
-local function cardPuff(parent, w, h, x, y, z)
-	local p = Instance.new("Frame")
-	p.BorderSizePixel = 0
-	p.BackgroundColor3 = C.cloud
-	p.Size = UDim2.fromOffset(w, h)
-	p.Position = UDim2.fromOffset(x, y)
-	p.ZIndex = z
-	p.Parent = parent
-	corner(p, 20)
-	return p
-end
-
-local function cardCloud(parent)
-	local cloud = Instance.new("Frame")
-	cloud.Name = "Cloud"
-	cloud.BackgroundTransparency = 1
-	cloud.Size = UDim2.fromOffset(31, 17)
-	cloud.AnchorPoint = Vector2.new(1, 1)
-	-- Duduk di sudut kanan bawah kartu, di luar gelembung, jadi tidak pernah
-	-- menimpa teks pesan.
-	cloud.Position = UDim2.new(1, -6, 1, -5)
-	cloud.ZIndex = 20
-	cloud.Parent = parent
-	cardPuff(cloud, 15, 10, 1, 7, 20)
-	cardPuff(cloud, 13, 13, 8, 2, 21)
-	cardPuff(cloud, 13, 10, 16, 6, 20)
-	cardPuff(cloud, 22, 7, 4, 10, 22)
-end
-
--- Hiasan kecil di luar kartu. Simbolnya ditulis sebagai escape byte supaya
--- file ini tetap ASCII murni.
-local function cardDecoration(parent, symbol, size, pos, rotation, z)
-	local lbl = Instance.new("TextLabel")
-	lbl.Name = "Deco"
-	lbl.BackgroundTransparency = 1
-	lbl.Size = UDim2.fromOffset(size, size)
-	lbl.Position = pos
-	lbl.Font = Enum.Font.Code
-	lbl.TextSize = size
-	lbl.TextColor3 = C.cloud
-	lbl.TextTransparency = 0.15
-	lbl.TextXAlignment = Enum.TextXAlignment.Center
-	lbl.TextYAlignment = Enum.TextYAlignment.Center
-	lbl.Text = symbol
-	lbl.Rotation = rotation or 0
-	lbl.ZIndex = z or 30
-	lbl.Parent = parent
-	return lbl
-end
-
 function ChatUI:addMessage(data)
 	if not self.rootFrame then
 		self:buildOverlay()
@@ -5950,44 +6061,79 @@ function ChatUI:addMessage(data)
 	card.BackgroundTransparency = 1
 	card.Parent = self.scrollFrame
 
-	local cardList = Instance.new("UIListLayout")
-	cardList.SortOrder = Enum.SortOrder.LayoutOrder
-	cardList.Padding = UDim.new(0, 3)
-	cardList.Parent = card
+	-- ---------------------------------------------------------- isi kartu
+	-- Satu kartu = satu `Shell` yang mengurung strip nama + badan pesan.
+	-- Semua anak Shell adalah baris penuh (1,0), jadi UIListLayout di dalam
+	-- Shell tidak pernah menggeser apa pun ke kiri. Elemen berposisi bebas
+	-- (chip platform) hidup di dalam `strip`, dan `strip` sendiri TIDAK punya
+	-- UIListLayout - aturan kerasnya: frame berlayout tidak boleh punya anak
+	-- berposisi absolut, karena anak itu ikut ditata sebagai baris.
+	local shell = Instance.new("Frame")
+	shell.Name = "Shell"
+	shell.Size = UDim2.new(1, 0, 0, 0)
+	shell.AutomaticSize = Enum.AutomaticSize.Y
+	shell.BackgroundColor3 = isGift and C.giftCard or C.bubble
+	shell.BorderSizePixel = 0
+	shell.ClipsDescendants = true
+	shell.Parent = card
+	corner(shell, R.claySm)
 
-	-- ---------------------------------------------------------- strip nama
-	local header = Instance.new("Frame")
-	header.Name = "Header"
-	header.LayoutOrder = 1
-	header.Size = UDim2.new(1, -22, 0, 19)
-	header.BackgroundColor3 = C.strip
-	header.BorderSizePixel = 0
-	header.ClipsDescendants = true
-	header.Parent = card
-	corner(header, 7)
-	local headerStroke = Instance.new("UIStroke")
-	headerStroke.Color = C.inkEdge
-	headerStroke.Thickness = 1.25
-	headerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	headerStroke.Parent = header
+	local shellStroke = Instance.new("UIStroke")
+	shellStroke.Color = isGift and C.gift or C.inkEdge
+	shellStroke.Thickness = 1.4
+	shellStroke.Transparency = isGift and 0 or 0.24
+	shellStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	shellStroke.Parent = shell
 
-	local headerPad = Instance.new("UIPadding")
-	headerPad.PaddingLeft = UDim.new(0, 8)
-	headerPad.PaddingRight = UDim.new(0, 6)
-	headerPad.Parent = header
+	local shellList = Instance.new("UIListLayout")
+	shellList.SortOrder = Enum.SortOrder.LayoutOrder
+	shellList.Padding = UDim.new(0, 0)
+	shellList.Parent = shell
 
-	local headerList = Instance.new("UIListLayout")
-	headerList.FillDirection = Enum.FillDirection.Horizontal
-	headerList.VerticalAlignment = Enum.VerticalAlignment.Center
-	headerList.SortOrder = Enum.SortOrder.LayoutOrder
-	headerList.Padding = UDim.new(0, 4)
-	headerList.Parent = header
+	-- strip nama -------------------------------------------------------
+	local strip = Instance.new("Frame")
+	strip.Name = "Strip"
+	strip.LayoutOrder = 1
+	strip.Size = UDim2.new(1, 0, 0, 19)
+	strip.BackgroundColor3 = C.strip
+	strip.BackgroundTransparency = isGift and 1 or 0
+	strip.BorderSizePixel = 0
+	strip.ClipsDescendants = true
+	strip.Parent = shell
+
+	-- garis pemisah tipis di bawah strip.
+	local stripEdge = Instance.new("Frame")
+	stripEdge.Name = "Edge"
+	stripEdge.AnchorPoint = Vector2.new(0, 1)
+	stripEdge.Position = UDim2.new(0, 0, 1, 0)
+	stripEdge.Size = UDim2.new(1, 0, 0, 1)
+	stripEdge.BackgroundColor3 = C.inkEdge
+	stripEdge.BackgroundTransparency = 0.55
+	stripEdge.BorderSizePixel = 0
+	stripEdge.Parent = strip
+
+	-- kelompok kiri: badge + nama. Lebarnya dipotong supaya chip platform di
+	-- kanan tidak pernah tertimpa nama panjang.
+	local leftRow = Instance.new("Frame")
+	leftRow.Name = "Left"
+	leftRow.Position = UDim2.new(0, 8, 0, 0)
+	leftRow.Size = UDim2.new(1, -66, 1, 0)
+	leftRow.BackgroundTransparency = 1
+	leftRow.ClipsDescendants = true
+	leftRow.Parent = strip
+
+	local leftList = Instance.new("UIListLayout")
+	leftList.FillDirection = Enum.FillDirection.Horizontal
+	leftList.VerticalAlignment = Enum.VerticalAlignment.Center
+	leftList.SortOrder = Enum.SortOrder.LayoutOrder
+	leftList.Padding = UDim.new(0, 4)
+	leftList.Parent = leftRow
 
 	local badges = {}
 	if cfg.showRoleBadges then
 		badges = self.badgeModule.getBadges(data.role, data.eventKind) or {}
 		for i, b in ipairs(badges) do
-			self.badgeModule.createBadgeFrame(header, b, i)
+			self.badgeModule.createBadgeFrame(leftRow, b, i)
 		end
 	end
 
@@ -5998,52 +6144,21 @@ function ChatUI:addMessage(data)
 	nameLbl.TextSize = T.footnote
 	nameLbl.TextColor3 = C.ink
 	nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+	nameLbl.TextYAlignment = Enum.TextYAlignment.Center
 	nameLbl.Text = tostring(data.username or "?")
+	nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
 	nameLbl.AutomaticSize = Enum.AutomaticSize.X
 	nameLbl.Size = UDim2.new(0, 0, 1, 0)
 	nameLbl.LayoutOrder = #badges + 1
-	nameLbl.ZIndex = 3
-	nameLbl.Parent = header
-
-	-- Lingkaran kontrol kecil di kanan strip, meniru jendela chat retro.
-	local dots = Instance.new("Frame")
-	dots.Name = "HeaderControls"
-	dots.BackgroundTransparency = 1
-	dots.AnchorPoint = Vector2.new(1, 0.5)
-	dots.Position = UDim2.new(1, 0, 0.5, 0)
-	dots.Size = UDim2.fromOffset(22, 19)
-	dots.ZIndex = 4
-	dots.Parent = header
-
-	local dotsList = Instance.new("UIListLayout")
-	dotsList.FillDirection = Enum.FillDirection.Horizontal
-	dotsList.HorizontalAlignment = Enum.HorizontalAlignment.Right
-	dotsList.VerticalAlignment = Enum.VerticalAlignment.Center
-	dotsList.Padding = UDim.new(0, 4)
-	dotsList.SortOrder = Enum.SortOrder.LayoutOrder
-	dotsList.Parent = dots
-
-	for i = 1, 2 do
-		local dot = Instance.new("Frame")
-		dot.Name = (i == 1) and "DotA" or "DotB"
-		dot.BackgroundColor3 = (i == 1) and C.ink or C.bubble
-		dot.BorderSizePixel = 0
-		dot.Size = UDim2.fromOffset(8, 8)
-		dot.LayoutOrder = i
-		dot.ZIndex = 5
-		dot.Parent = dots
-		corner(dot, 20)
-		local ds = Instance.new("UIStroke")
-		ds.Color = C.inkEdge
-		ds.Thickness = 1
-		ds.Parent = dot
-	end
+	nameLbl.Parent = leftRow
 
 	local platText = tostring(data.platform or "")
+	local platLbl = nil
 	if platText ~= "" then
-		local platLbl = Instance.new("TextLabel")
+		platLbl = Instance.new("TextLabel")
 		platLbl.Name = "Platform"
-		platLbl.BackgroundColor3 = C.bubble
+		platLbl.BackgroundColor3 = isGift and C.gift or C.bubble
+		platLbl.BackgroundTransparency = isGift and 0.72 or 0.45
 		platLbl.BorderSizePixel = 0
 		platLbl.Font = Enum.Font.Code
 		platLbl.TextSize = T.caption
@@ -6052,11 +6167,10 @@ function ChatUI:addMessage(data)
 		platLbl.TextYAlignment = Enum.TextYAlignment.Center
 		platLbl.Text = platText
 		platLbl.AutomaticSize = Enum.AutomaticSize.X
-		platLbl.Size = UDim2.new(0, 0, 1, -4)
+		platLbl.Size = UDim2.new(0, 0, 0, 13)
 		platLbl.AnchorPoint = Vector2.new(1, 0.5)
-		platLbl.Position = UDim2.new(1, -26, 0.5, 0)
-		platLbl.ZIndex = 4
-		platLbl.Parent = header
+		platLbl.Position = UDim2.new(1, -7, 0.5, 0)
+		platLbl.Parent = strip
 		corner(platLbl, R.capsule)
 
 		local platPad = Instance.new("UIPadding")
@@ -6065,35 +6179,25 @@ function ChatUI:addMessage(data)
 		platPad.Parent = platLbl
 	end
 
-	-- ---------------------------------------------------------- gelembung
-	local bubble = Instance.new("Frame")
-	bubble.Name = "Bubble"
-	bubble.LayoutOrder = 2
-	bubble.Size = UDim2.new(1, -10, 0, 0)
-	bubble.AutomaticSize = Enum.AutomaticSize.Y
-	bubble.BackgroundColor3 = isGift and C.giftCard or C.bubble
-	bubble.BorderSizePixel = 0
-	bubble.ClipsDescendants = false
-	bubble.Parent = card
-	corner(bubble, 9)
-	local bubbleStroke = Instance.new("UIStroke")
-	bubbleStroke.Color = isGift and C.gift or C.inkEdge
-	bubbleStroke.Thickness = 1.5
-	bubbleStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	bubbleStroke.Transparency = isGift and 0 or 0.15
-	bubbleStroke.Parent = bubble
+	-- badan pesan ------------------------------------------------------
+	local body = Instance.new("Frame")
+	body.Name = "Body"
+	body.LayoutOrder = 2
+	body.Size = UDim2.new(1, 0, 0, 0)
+	body.AutomaticSize = Enum.AutomaticSize.Y
+	body.BackgroundTransparency = 1
+	body.Parent = shell
 
-	-- Padding kanan cukup untuk napas teks; awan sekarang di luar gelembung.
-	local bubblePad = Instance.new("UIPadding")
-	bubblePad.PaddingTop = UDim.new(0, 8)
-	bubblePad.PaddingBottom = UDim.new(0, 8)
-	bubblePad.PaddingLeft = UDim.new(0, 12)
-	bubblePad.PaddingRight = UDim.new(0, 16)
-	bubblePad.Parent = bubble
+	local bodyPad = Instance.new("UIPadding")
+	bodyPad.PaddingTop = UDim.new(0, 7)
+	bodyPad.PaddingBottom = UDim.new(0, 8)
+	bodyPad.PaddingLeft = UDim.new(0, 10)
+	bodyPad.PaddingRight = UDim.new(0, 10)
+	bodyPad.Parent = body
 
-	local bubbleList = Instance.new("UIListLayout")
-	bubbleList.SortOrder = Enum.SortOrder.LayoutOrder
-	bubbleList.Parent = bubble
+	local bodyList = Instance.new("UIListLayout")
+	bodyList.SortOrder = Enum.SortOrder.LayoutOrder
+	bodyList.Parent = body
 
 	local msgLbl = Instance.new("TextLabel")
 	msgLbl.Name = "Text"
@@ -6104,21 +6208,59 @@ function ChatUI:addMessage(data)
 	msgLbl.Font = Enum.Font.Code
 	msgLbl.TextSize = T.body
 	msgLbl.TextColor3 = isGift and C.giftInk or C.ink
-	msgLbl.TextXAlignment = Enum.TextXAlignment.Center
-	msgLbl.TextYAlignment = Enum.TextYAlignment.Center
+	msgLbl.TextXAlignment = Enum.TextXAlignment.Left
+	msgLbl.TextYAlignment = Enum.TextYAlignment.Top
 	msgLbl.TextWrapped = true
 	msgLbl.LineHeight = 1.08
 	msgLbl.Text = tostring(data.message or "")
-	msgLbl.ZIndex = 5
-	msgLbl.Parent = bubble
 
-	cardCloud(card)
+	-- Gambar gift di kartu pesan. Memakai gambar yang sama dengan banner dan
+	-- kartu 3D: imageId dari GIFTs Control, atau ikon bawaan. Gambar dan teks
+	-- masuk satu baris horizontal; kalau ditempel langsung ke `body` yang
+	-- punya UIListLayout, keduanya akan ditumpuk vertikal.
+	local giftArt = nil
+	if isGift and type(data.gift) == "table" then
+		local gid = tonumber(data.gift.imageId)
+		if not (gid and gid > 0) then
+			gid = DEFAULT_GIFT_IMAGE
+		end
+		if gid and gid > 0 then
+			local row = Instance.new("Frame")
+			row.Name = "GiftRow"
+			row.LayoutOrder = 1
+			row.Size = UDim2.new(1, 0, 0, 0)
+			row.AutomaticSize = Enum.AutomaticSize.Y
+			row.BackgroundTransparency = 1
+			row.Parent = body
 
-	-- Hiasan di luar kartu. Simbol ditulis sebagai escape byte (ASCII murni).
-	cardDecoration(card, "\226\153\165", 11, UDim2.new(0, 1, 0, -7), -10, 30)
-	cardDecoration(card, "\226\156\166", 9, UDim2.new(0, 16, 1, -12), 8, 31)
+			local rowList = Instance.new("UIListLayout")
+			rowList.FillDirection = Enum.FillDirection.Horizontal
+			rowList.VerticalAlignment = Enum.VerticalAlignment.Center
+			rowList.SortOrder = Enum.SortOrder.LayoutOrder
+			rowList.Padding = UDim.new(0, 8)
+			rowList.Parent = row
 
-	local cardStrokeList = { headerStroke, bubbleStroke }
+			local art = Instance.new("ImageLabel")
+			art.Name = "GiftArt"
+			art.LayoutOrder = 1
+			art.Size = UDim2.fromOffset(24, 24)
+			art.BackgroundTransparency = 1
+			art.Image = "rbxassetid://" .. tostring(math.floor(gid))
+			art.ScaleType = Enum.ScaleType.Fit
+			art.Parent = row
+			giftArt = art
+
+			msgLbl.LayoutOrder = 2
+			msgLbl.Size = UDim2.new(1, -32, 0, 0)
+			msgLbl.Parent = row
+		else
+			msgLbl.Parent = body
+		end
+	else
+		msgLbl.Parent = body
+	end
+
+	local cardStrokeList = { shellStroke }
 
 	table.insert(self.messages, { frame = card, data = data, createdAt = os.time() })
 	if self.emptyLabel then
@@ -6141,16 +6283,30 @@ function ChatUI:addMessage(data)
 
 	task.delay(cfg.messageLifetime or 12, function()
 		if card and card.Parent then
-			-- Kartu bergaya retro tidak punya gradient di badannya, jadi
-			-- fade-out ditween lewat stroke strip dan gelembung.
+			-- Kartu clay tidak punya gradient di badan, jadi fade-out ditween
+			-- per bagian. Semua isi kartu ikut memudar supaya tidak ada teks
+			-- nama atau chip platform yang tertinggal melayang sendiri.
 			for _, s in ipairs(cardStrokeList) do
 				if s and s.Parent then
 					TweenService:Create(s, TweenInfo.new(0.28), { Transparency = 1 }):Play()
 				end
 			end
-			TweenService:Create(header, TweenInfo.new(0.28), { BackgroundTransparency = 1 }):Play()
-			TweenService:Create(bubble, TweenInfo.new(0.28), { BackgroundTransparency = 1 }):Play()
-			TweenService:Create(msgLbl, TweenInfo.new(0.28), { TextTransparency = 1 }):Play()
+			TweenService:Create(strip, TweenInfo.new(0.28), { BackgroundTransparency = 1 }):Play()
+			TweenService:Create(shell, TweenInfo.new(0.28), { BackgroundTransparency = 1 }):Play()
+			if stripEdge then
+				TweenService:Create(stripEdge, TweenInfo.new(0.28), { BackgroundTransparency = 1 }):Play()
+			end
+			for _, lbl in ipairs({ nameLbl, msgLbl, platLbl }) do
+				if lbl and lbl.Parent then
+					TweenService:Create(lbl, TweenInfo.new(0.28), { TextTransparency = 1 }):Play()
+				end
+			end
+			if platLbl then
+				TweenService:Create(platLbl, TweenInfo.new(0.28), { BackgroundTransparency = 1 }):Play()
+			end
+			if giftArt then
+				TweenService:Create(giftArt, TweenInfo.new(0.28), { ImageTransparency = 1 }):Play()
+			end
 			local g = card:FindFirstChildOfClass("UIGradient")
 			if g then
 				g.Transparency = NumberSequence.new(1)
@@ -6253,6 +6409,12 @@ local CHAR_W = 10.4
 -- teks, jadi gambar ikut mengecil saat kamera menjauh seperti objek 3D biasa.
 local GIFT_ART = 96
 local GIFT_ART_GAP = 12
+-- Gambar bawaan kalau gift belum punya imageId sendiri di GIFTs Control.
+-- Satu ikon netral lebih baik daripada kotak berisi huruf pertama nama gift.
+local DEFAULT_GIFT_IMAGE = 11818627075
+-- Jarak isi gelembung ke tepinya. Dipakai untuk menghitung tinggi kartu gift
+-- supaya gambar tidak melewati batas gelembung.
+local BUBBLE_PAD = 8
 
 -- Palet nama user, gaya chat Minecraft: tiap user dapat satu warna neon
 -- tetap berdasarkan hash namanya.
@@ -6839,7 +7001,7 @@ function ChatWorld:_buildCard(gui, data, canvasW, canvasH)
 
 	-- Gambar gift. Kartu gift memakai jalur yang sama dengan kartu chat, jadi
 	-- gambar ikut mengecil saat kamera menjauh. Tanpa image id, kotaknya
-	-- menampilkan huruf pertama nama gift supaya kartu tidak kosong.
+	-- memakai ikon gift bawaan supaya kartu tidak pernah kosong.
 	local art = nil
 	local artImg = nil
 	local artLetter = nil
@@ -6847,6 +7009,7 @@ function ChatWorld:_buildCard(gui, data, canvasW, canvasH)
 	if isGift and type(giftInfo) == "table" then
 		art = Instance.new("Frame")
 		art.Name = "GiftArt"
+		-- Duduk di dalam padding gelembung, jadi tidak menyentuh garis tepi.
 		art.Position = UDim2.fromOffset(0, 0)
 		art.Size = UDim2.fromOffset(GIFT_ART, GIFT_ART)
 		art.BackgroundColor3 = PAL.giftGlassTop
@@ -6855,7 +7018,8 @@ function ChatWorld:_buildCard(gui, data, canvasW, canvasH)
 		art.Parent = bubble
 		addCorner(art, 10)
 
-		local url = imageUrl(giftInfo.imageId)
+		-- imageId dari GIFTs Control menang; kalau kosong pakai ikon bawaan.
+		local url = imageUrl(giftInfo.imageId) or imageUrl(DEFAULT_GIFT_IMAGE)
 		if url then
 			artImg = Instance.new("ImageLabel")
 			artImg.Name = "Picture"
@@ -6880,9 +7044,13 @@ function ChatWorld:_buildCard(gui, data, canvasW, canvasH)
 			artLetter.Parent = art
 		end
 
-		-- Teks digeser ke kanan gambar, bukan ditumpuk di atasnya.
+		-- Teks digeser ke kanan gambar, bukan ditumpuk di atasnya. Tingginya
+		-- disamakan dengan gambar dan isinya ditengahkan vertikal, jadi dua
+		-- baris teks (nama + koin) sejajar rapi dengan gambar.
 		msgLbl.Position = UDim2.fromOffset(GIFT_ART + GIFT_ART_GAP, 0)
 		msgLbl.Size = UDim2.new(1, -(GIFT_ART + GIFT_ART_GAP), 1, 0)
+		msgLbl.TextYAlignment = Enum.TextYAlignment.Center
+		msgLbl.TextXAlignment = Enum.TextXAlignment.Left
 	end
 
 	-- Semua warna tema dikumpulkan di satu tempat: dipakai saat kartu lahir,
@@ -7116,9 +7284,17 @@ function ChatWorld:spawnGift(gift, username)
 			imageId = tonumber(gift.imageId),
 			tier = tonumber(gift.tier) or 1,
 		},
-		-- Lebar: gambar + jarak + teks + padding. Tinggi: header + gambar.
-		cardW = math.clamp(GIFT_ART + GIFT_ART_GAP + textW + PAD_X * 2, 280, MAX_TEXT_W + GIFT_ART + GIFT_ART_GAP + PAD_X * 2),
-		cardH = PAD_Y * 2 + HEADER_H + 5 + GIFT_ART,
+		-- Lebar: gambar + jarak + teks + padding gelembung kiri/kanan.
+		cardW = math.clamp(
+			GIFT_ART + GIFT_ART_GAP + textW + PAD_X * 2,
+			280,
+			MAX_TEXT_W + GIFT_ART + GIFT_ART_GAP + PAD_X * 2
+		),
+		-- Tinggi harus memuat gambar PENUH di dalam gelembung: padding kartu +
+		-- strip nama + jarak + padding gelembung atas/bawah + tinggi gambar.
+		-- Kalau gambar lebih tinggi dari ruang gelembung, gambarnya melewati
+		-- garis tepi dan kartu gift terlihat berantakan.
+		cardH = PAD_Y * 2 + HEADER_H + 4 + BUBBLE_PAD * 2 + GIFT_ART,
 		-- Gift lebih mahal = kartu lebih lama di layar.
 		lifetime = 4.5 + (tonumber(gift.tier) or 1) * 1.5,
 	}
